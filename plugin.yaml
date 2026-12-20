@@ -15,7 +15,7 @@ commands:
   - {name: restore, usage: Restaurar todos los sitios o uno en una ruta nueva, run: bin/restore}
 
 icon: ui/icon.svg
-screenshots: [docs/panel.png]
+screenshots: [docs/panel.png, docs/portable.png]
 ui:
   page: {title: Backup, icon: ui/icon.svg, entry: ui/index.html}
 api:

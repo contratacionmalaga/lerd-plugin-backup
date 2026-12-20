@@ -6,13 +6,13 @@ Create an encrypted backup of one registered project or all your sites. Verify t
 
 ![Backup dashboard with sample sites and the incremental option enabled](docs/panel.png)
 
-## Test the unification candidate
+## Test the catalog submission
 
-Version **1.5.0** is a local candidate for a single distribution. The catalog submission remains pinned to 1.3.0 until testing is complete. The default branch and the standalone 1.2.0 release have different storage and restore permissions. Both editions use the plugin name `backup`. Keep your existing installation, archives and private settings safe before switching. Finish active jobs and disable any existing schedule first.
+Version **1.5.0** is proposed for the Lerd plugin catalog in [PR #47](https://github.com/lerd-env/plugins/pull/47). The default branch and the standalone 1.2.0 release have different storage and restore permissions. Both editions use the plugin name `backup`. Keep your existing installation, archives and private settings safe before switching. Finish active jobs and disable any existing schedule first.
 
 Use Lerd 2.0 or later with the dashboard API running, Python 3.11+ and GnuPG on Linux or macOS. On Windows, install dependencies inside the WSL distribution running Lerd. Restic 0.17+ is optional for incremental backups. Lerd handles its own database services.
 
-Test the exact checkout in an isolated Lerd profile. Select the directory containing `plugin.yaml` in **Plugins → Install from a folder or git**. Use disposable databases. Keep the existing installation and its schedules unchanged.
+For an isolated test, use the commit linked in the pull request in a separate Lerd profile. Select the directory containing `plugin.yaml` in **Plugins → Install from a folder or git**. Use disposable databases. Keep the existing installation and its schedules unchanged.
 
 ## What it adds to Lerd
 
@@ -60,6 +60,8 @@ The reader accepts formats 1 and 2, including standalone archives. Legacy extern
 ## Moving one snapshot to another machine
 
 A full GnuPG backup is already portable. For an incremental backup, verify a `.lerd-snapshot` marker in **Verify and restore**, then select **Create portable backup**. This includes **all projects in the snapshot**, regardless of any site selected for restore. The plugin streams Restic's snapshot through gzip and GnuPG into a temporary file under `copies/`, using the same passphrase. It decrypts and checks the result before publishing a standalone `portable-*.tar.gz.gpg`. Make room for one full encrypted archive. The original repository stays in place.
+
+![Portable snapshot export and legacy volume warning in the Spanish dashboard](docs/portable.png)
 
 Click **Open folder** and copy the resulting file to the external drive in the file manager. At the destination, **Open backups folder** shows where to place the file before verification. When the operating system cannot open the folder, the page displays the path.
 

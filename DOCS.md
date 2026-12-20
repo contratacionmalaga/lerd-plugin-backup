@@ -1,4 +1,4 @@
-# Backup para Lerd · Candidata local 1.5.0
+# Backup para Lerd · Versión 1.5.0 para el catálogo
 
 Crea copias cifradas de todos los proyectos o de uno y recupera solo los que necesites. La edición del catálogo guarda los archivos dentro de la carpeta de datos que Lerd asigna al plugin. La versión independiente 1.2.0 y esta edición comparten el nombre `backup`. Si cambias de edición, termina primero las tareas, desactiva la programación y conserva tus copias y ajustes.
 
@@ -6,7 +6,7 @@ Crea copias cifradas de todos los proyectos o de uno y recupera solo los que nec
 
 Necesitas Lerd 2.0 o posterior con su API local activa, Python 3.11 o posterior y GnuPG. Para copias incrementales instala también Restic 0.17 o posterior. En Windows, instala las herramientas en la distribución WSL de Lerd.
 
-Esta versión está en pruebas. La PR sigue apuntando a la 1.3.0. Usa un perfil aislado con bases desechables para probar la carpeta que contiene `plugin.yaml`. Conserva la instalación actual y sus ajustes.
+La versión 1.5.0 se ha propuesto para el catálogo en la [PR #47](https://github.com/lerd-env/plugins/pull/47). Usa un perfil aislado con bases desechables para probar la carpeta que contiene `plugin.yaml`. Conserva la instalación actual y sus ajustes.
 
 ## Crear una copia
 
