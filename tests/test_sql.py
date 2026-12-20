@@ -19,8 +19,10 @@ class SQLRoundTrip(unittest.TestCase):
         variable = {"postgres": "POSTGRES_PASSWORD", "mariadb": "MARIADB_ROOT_PASSWORD",
                     "mysql": "MYSQL_ROOT_PASSWORD"}[engine]
         # Never publish a port or mount an existing database directory.
+        options = ["--tmpfs", "/var/lib/mysql:rw,size=1024m"] if engine == "mysql" else []
+        extra = ["--innodb-use-native-aio=OFF", "--mysqlx=OFF", "--skip-name-resolve"] if engine == "mysql" else []
         sp.run(["podman", "run", "--pull=never", "--rm", "--detach", "--network=none",
-                "--name", server.container, "-e", variable, os.environ["TEST_IMAGE"]],
+                *options, "--name", server.container, "-e", variable, os.environ["TEST_IMAGE"], *extra],
                env=dict(os.environ, **{variable: secrets.token_hex(24)}), check=True)
         try:
             for _ in range(90):
@@ -33,6 +35,7 @@ class SQLRoundTrip(unittest.TestCase):
                     pass
                 time.sleep(1)
             else:
+                sp.run(["podman", "logs", "--tail", "20", server.container], check=False)
                 self.fail("database did not start")
             server.query("CREATE DATABASE sample")
             def query(sql):
@@ -49,4 +52,4 @@ class SQLRoundTrip(unittest.TestCase):
                 server.restore(dict(database="sample", charset=charset, collation=collation), dump)
                 self.assertEqual(query("SELECT value FROM example"), "42")
         finally:
-            sp.run(["podman", "stop", "-t", "5", server.container], check=True)
+            sp.run(["podman", "stop", "-t", "15", server.container], check=True)

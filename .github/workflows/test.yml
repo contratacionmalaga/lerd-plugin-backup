@@ -6,7 +6,7 @@ jobs:
   archives:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y python3-yaml gnupg
@@ -15,7 +15,7 @@ jobs:
   macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: |
@@ -37,7 +37,7 @@ jobs:
       TEST_ENGINE: ${{ matrix.engine }}
       TEST_IMAGE: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: podman pull "$TEST_IMAGE"
