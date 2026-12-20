@@ -1,4 +1,6 @@
+import io
 import json
+import tarfile
 import os
 from pathlib import Path
 import secrets
@@ -59,6 +61,10 @@ Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
                 assert self.headers["X-Lerd-Plugin-Token"] == token
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 case.posts.append((self.path, self.headers["Content-Type"], body))
+                if self.path == "/api/open-folder":
+                    self.send_response(204)
+                    self.end_headers()
+                    return
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(json.dumps(case.replies.get(self.path, {"ok": True})).encode())
@@ -161,6 +167,90 @@ Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
         self.assertFalse((self.output / "second/other/draft.txt").exists())
         self.assertEqual(blob.read_bytes(), (self.output / "second/sample/data.bin").read_bytes())
 
+    @unittest.skipUnless(shutil.which("restic"), "restic 0.17+ required")
+    def test_portable_restores_without_original_repository(self):
+        self.cli("all", "--incremental")
+        marker = next(self.copies.glob("*.lerd-snapshot"))
+        self.cli("portable", marker, "--site", "sample", ok=False)
+        self.cli("portable", marker, "--out", self.root, ok=False)
+        saved = self.key.read_bytes()
+        self.key.write_text(secrets.token_hex(24))
+        self.cli("portable", marker, ok=False)
+        self.assertFalse(list(self.copies.glob("*.gpg")))
+        self.key.write_bytes(saved)
+        self.cli("portable", marker)
+        archive, = self.copies.glob("portable-*.tar.gz.gpg")
+        # Only the single file should be necessary on another computer.
+        (self.copies / "lerd-restic").rename(self.root / "offline")
+        marker.rename(self.root / "offline-marker")
+        self.cli("verify", archive)
+        self.cli("restore", archive, "--to", "portable")
+        for project in ("sample", "other"):
+            self.assertEqual((self.output / "portable" / project / "draft.txt").read_text(),
+                             "work in progress")
+
+    def legacy_volume(self, name, extra, marker, content):
+        self.copies.mkdir(exist_ok=True)
+        archive = self.copies / (name + ".gpg")
+        plans = {name: dict(site={"name": name}, sql=[], extra=extra)}
+        with archive.open("wb") as file, backup.cipher(self.key.read_bytes(), output=file) as stream:
+            with tarfile.open(fileobj=stream, mode="w|gz") as tar:
+                backup.add_bytes(tar, "manifest.json", dict(format=1, projects=plans))
+                info = tarfile.TarInfo(name)
+                info.type = tarfile.DIRTYPE
+                info.mode = 0o700
+                tar.addfile(info)
+                backup.add_bytes(tar, f".lerd-backup/{name}/site.json", {})
+                info = tarfile.TarInfo(f".lerd-backup/{name}/{extra}/{marker}")
+                info.size = len(content)
+                tar.addfile(info, io.BytesIO(content))
+                backup.add_bytes(tar, "links.json", {})
+        return archive
+
+    def test_legacy_volume_recovery_stays_in_plugin_storage(self):
+        for name, marker, content in [("openship", "data/PG_VERSION", b"16\n"),
+                                      ("rustrak", "rustrak.db", (self.root / "sample/local.db").read_bytes())]:
+            file = self.legacy_volume(name, name, marker, content)
+            self.cli("verify", file)
+            self.cli("restore", file, "--to", name, "--activate-data", ok=False)
+            self.cli("restore", file, "--to", name)
+            folder = self.output / name / ".lerd-backup" / name / name
+            self.assertEqual((folder / marker).read_bytes(), content)
+            with self.assertRaises(ValueError):
+                dashboard.arguments(dict(action="restore", confirmed=True, file=str(file), extras=True,
+                                         to="new", password=self.key.read_text()))
+        self.assertFalse(self.posts)
+        self.assertFalse((self.root / ".openship").exists())
+
+    def test_reject_invalid_volume_metadata(self):
+        for name, extra, marker in [("other", "openship", "data/PG_VERSION"),
+                                    ("rustrak", "rustrak", "rustrak.db"),
+                                    ("outside", "../outside", "file")]:
+            archive = self.legacy_volume(name, extra, marker, b"")
+            self.cli("restore", archive, "--to", name, ok=False)
+            self.assertFalse((self.output / name).exists())
+
+    def test_open_folder_only_accepts_known_destinations(self):
+        self.copies.mkdir()
+        self.output.mkdir()
+        with patch.dict(os.environ, LERD_METHOD="POST"):
+            self.assertTrue(dashboard.api("browse", {"reveal": "copies"})["opened"])
+            self.assertEqual(json.loads(self.posts[0][2]), {"path": str(self.copies)})
+            with self.assertRaises(ValueError):
+                dashboard.api("browse", {"reveal": "copies", "path": str(self.root)})
+            with self.assertRaises(ValueError):
+                dashboard.api("browse", {"reveal": "result"})
+            target = self.output / "example"
+            target.mkdir()
+            (target / ".lerd-backup").symlink_to(self.root)
+            dashboard.save(dict(action="restore", state="done", path=str(target),
+                                projects=[dict(extra="openship")]))
+            with self.assertRaises(ValueError):
+                dashboard.api("browse", {"reveal": "volumes"})
+            self.assertEqual(len(self.posts), 1)
+            with patch.object(backup, "request", side_effect=ValueError("not available")):
+                self.assertEqual(dashboard.reveal("result"), {"opened": False, "path": str(target)})
+
     def test_corruption(self):
         self.cli("project", "sample", "--out", self.copies)
         archive = next(self.copies.glob("sample-*.gpg"))
@@ -261,6 +351,16 @@ Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
         restored = job("restore", file=created["path"], to="recovered", confirmed=True)
         self.assertEqual((self.output / "recovered/sample/draft.txt").read_text(), "work in progress")
         self.assertEqual(restored["path"], str(self.output / "recovered"))
+        if shutil.which("restic"):
+            incremental = job("create", site="sample", out=state["default"], incremental=True)
+            result = job("portable", file=incremental["path"], whole=True)
+            self.assertTrue(result["path"].endswith(".tar.gz.gpg"))
+            self.assertEqual(job("verify", file=result["path"])["projects"][0]["name"], "sample")
+        volume = self.legacy_volume("openship", "openship", "data/PG_VERSION", b"16\n")
+        result = job("restore", file=str(volume), to="legacy", confirmed=True)
+        self.assertIn("sin activar", result["message"])
+        self.assertTrue(api("browse", {"reveal": "volumes"})["opened"])
+        self.assertEqual(json.loads(self.posts[-1][2])["path"], str(self.output / "legacy/.lerd-backup"))
 
     def test_cli_and_dashboard_reject_unsafe_paths(self):
         self.copies.mkdir()

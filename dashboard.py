@@ -20,7 +20,7 @@ DATA = b.DATA
 STATE = b.private("catalog-job.json")
 LOCK = b.private("dashboard.lock")
 DEFAULT = b.COPIES
-ACTIONS = ("create", "verify", "restore")
+ACTIONS = ("create", "verify", "restore", "portable")
 check = b.check
 
 
@@ -106,6 +106,9 @@ def arguments(data):
     else:
         args.file = b.confined(data.get("file"), DEFAULT)
         check(args.file.is_file() and args.file.suffix in (".gpg", b.snapshots.SUFFIX), "Selecciona un archivo .gpg o .lerd-snapshot.")
+        if action == "portable":
+            check(args.file.suffix == b.snapshots.SUFFIX and not site and data.get("whole") is True,
+                  "La copia portátil incluye todos los proyectos de la instantánea.")
         if action == "restore":
             check(data.get("confirmed") is True, "Confirma la restauración.")
             args.to = destination(data.get("to"), True)
@@ -181,6 +184,11 @@ def worker():
                 path = b.create(args, plans)
                 size = json.loads(path.read_text())["added"] if args.incremental else path.stat().st_size
                 job.update(path=str(path), size=size, incremental=args.incremental)
+            elif args.action == "portable":
+                job.update(message="Preparando y verificando la copia portátil…")
+                save(job)
+                path, plans = b.portable(args)
+                job.update(path=str(path), size=path.stat().st_size)
             else:
                 job.update(message="Descifrando y verificando…", file=str(args.file))
                 save(job)
@@ -194,8 +202,12 @@ def worker():
                         job["targets"] = []
             job.update(projects=summary(plans))
         job.update(state="done", message={"create": "Copia cifrada creada", "verify": "Copia verificada",
+                                         "portable": "Copia portátil verificada",
                                          "restore": ("Archivos y bases restaurados" if job.get("imported")
                                                      else "Restauración completada")}[args.action])
+        if args.action == "restore" and any(p["extra"] for p in job["projects"]):
+            job["message"] = ("Archivos y bases restaurados. Volúmenes sin activar." if args.import_db
+                              else "Archivos restaurados. Volúmenes sin activar.")
     except Exception as exc:
         job.update(state="error", message=explain(exc))
     job.update(finished=int(time.time()))
@@ -283,6 +295,33 @@ def recent():
     return sorted(copies, key=lambda x: -x[-1])[:5]
 
 
+def reveal(which):
+    # The caller selects a known location. Paths are never accepted from the page.
+    if which == "copies":
+        folder = b.confined(DEFAULT, DEFAULT)
+    else:
+        job = status()
+        check(job and job["state"] == "done", "La operación aún no ha terminado.")
+        action = job["action"]
+        if which == "volumes":
+            check(action == "restore" and any(p.get("extra") for p in job.get("projects", [])),
+                  "No se han extraído volúmenes.")
+            folder = b.confined(Path(job["path"]) / b.META, b.RESTORES)
+        elif which == "result" and action == "restore":
+            folder = b.confined(job["path"], b.RESTORES)
+        else:
+            check(which == "result" and action in ("create", "verify", "portable"), "Carpeta no válida.")
+            file = b.confined(job["file"] if action == "verify" else job["path"], DEFAULT)
+            check(file.is_file(), "No se encuentra la copia.")
+            folder = file.parent
+    check(folder.is_dir(), "No se encuentra la carpeta.")
+    try:
+        b.request("open-folder", body=json.dumps({"path": str(folder)}).encode())
+        return {"opened": True}
+    except (ValueError, OSError):
+        return {"opened": False, "path": str(folder)}
+
+
 def api(op, data):
     if op == "state":
         return dict(job=status(), home=str(b.RESTORES), default=preferences()["out"], prefs=preferences(), restic=bool(shutil.which("restic")), cli=str(DEFAULT),
@@ -292,6 +331,10 @@ def api(op, data):
         job = status()
         return dict(job=job, recent=recent() if job and job["state"] == "done" else None)
     if op == "browse":
+        if "reveal" in data:
+            check(os.environ.get("LERD_METHOD") == "POST", "Se requiere POST.")
+            check(set(data) == {"reveal"}, "Carpeta no válida.")
+            return reveal(data["reveal"])
         return browse(data)
     if op == "plan":
         with open(os.devnull, "w") as devnull, contextlib.redirect_stdout(devnull):

@@ -354,6 +354,30 @@ def create(args, plans):
     return dest
 
 
+def portable(args):
+    """Turn a complete local Restic snapshot into one verified, encrypted file."""
+    marker = confined(args.file, COPIES)
+    check(marker.is_file() and marker.suffix == snapshots.SUFFIX, "Selecciona un archivo .lerd-snapshot.")
+    check(not args.site, "La copia portátil incluye todos los proyectos de la instantánea.")
+    key = secret(args, False)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest = COPIES / f"portable-{stamp}-{uuid.uuid4().hex[:8]}.tar.gz.gpg"
+    with tempfile.TemporaryDirectory(dir=COPIES) as tmp:
+        part = Path(tmp) / "portable.gpg"
+        with part.open("xb") as output:
+            with snapshots.restore(marker, key) as source, cipher(key, output=output) as encrypted:
+                with gzip.GzipFile(fileobj=encrypted, mode="wb", compresslevel=2) as compressed:
+                    shutil.copyfileobj(source, compressed, length=1024 * 1024)
+            output.flush()
+            os.fsync(output.fileno())
+        # Publish only after Restic, GPG and the archive reader all succeed.
+        with part.open("rb") as source, cipher(key, source=source) as decrypted:
+            plans, _, _ = extract(decrypted, None, None)
+        os.link(part, dest)
+    print("Copia portátil verificada:", dest, flush=True)
+    return dest, plans
+
+
 def valid_path(s):
     p = PurePosixPath(s)
     check(s and not p.is_absolute() and ".." not in p.parts and str(p) == s and s != ".",
@@ -403,14 +427,18 @@ def extract(stream, stage, site, raw=False):
         plans = {ident(k): v for k, v in manifest["projects"].items() if not site or site == k}
         check(plans, "El proyecto no está en la copia.")
         required = set(plans)
+        volume_markers = {}
         for name, plan in plans.items():
             required.add(f"{META}/{name}/site.json")
             for item in plan["sql"]:
                 required.add(dump_path(name, item))
-            if plan["extra"] == "rustrak":
-                required.add(f"{META}/{name}/rustrak/rustrak.db")
-            if plan["extra"] == "openship":
-                required.add(f"{META}/{name}/openship/data/PG_VERSION")
+            extra = plan.get("extra")
+            check(extra is None or extra == name and extra in ("openship", "rustrak"),
+                  "Volumen externo no reconocido.")
+            if extra:
+                marker = "rustrak.db" if extra == "rustrak" else "data/PG_VERSION"
+                volume_markers[f"{META}/{name}/{extra}/{marker}"] = extra
+        required.update(volume_markers)
         links = None
         seen = set()
         directories = []
@@ -421,6 +449,8 @@ def extract(stream, stage, site, raw=False):
                 links = load_json(tar, m)
             elif selected_path(m.name, plans):
                 required.discard(m.name)
+                if m.name in volume_markers:
+                    check(m.isfile() and m.size > 0, "Falta un archivo esencial del volumen.")
                 if stage:
                     path = stage / m.name
                     if m.isdir():
@@ -506,7 +536,8 @@ def main(action):
             p.add_argument("--out", type=Path, help="Subcarpeta de copies/")
     else:
         p.add_argument("file", type=Path, help="Archivo .tar.gz.gpg o .lerd-snapshot")
-        p.add_argument("--site", help="Seleccionar solo este proyecto")
+        if action != "portable":
+            p.add_argument("--site", help="Seleccionar solo este proyecto")
         if action == "restore":
             p.add_argument("--import-db", action="store_true",
                            help="Confiar en los volcados SQL y restaurarlos en bases nuevas mediante Lerd")
@@ -517,7 +548,9 @@ def main(action):
     args = p.parse_args()
     if action == "restore" and args.service and not args.import_db:
         p.error("--service requiere --import-db")
-    if action in ("verify", "restore"):
+    if action == "portable":
+        portable(args)
+    elif action in ("verify", "restore"):
         read_copy(args)
     else:
         plans = inventory(args.site, args.testing)

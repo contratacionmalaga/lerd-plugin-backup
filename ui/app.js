@@ -56,6 +56,9 @@ function selectedSql() {
 function controls() {
   $('make').disabled = !!busy() || !planReady || (!$('absent').hidden && !$('missing').checked);
   $('verify').disabled = !!busy();
+  $('portable').disabled = !!busy() || !verified;
+  show('transfer',!!verified?.file?.endsWith('.lerd-snapshot'));
+  show('volumeWarning',(verified?.projects || []).some(p=>p.extra && (!$('which').value || $('which').value===p.name)));
   $('apply').disabled = !!busy() || ($('sql').checked && !$('trusted').checked);
   $('refresh').disabled = sending;
   for (const field of $('options').querySelectorAll('input,button,select')) field.disabled = !!busy() || !verified;
@@ -106,7 +109,7 @@ function renderJob(next) {
   if (!job) return;
   const running = job.state === 'running';
   const ok = job.state === 'done';
-  text('jobTitle', {create:tr('Creación de copia'),verify:tr('Verificación'),restore:tr('Restauración')}[job.action] +
+  text('jobTitle', {create:tr('Creación de copia'),portable:tr('Copia portátil'),verify:tr('Verificación'),restore:tr('Restauración')}[job.action] +
     ' · ' + (job.site || tr('Todos los proyectos')));
   text('jobState',running?tr('En curso'):ok?tr('Completada'):tr('No completada'));
   $('jobState').className = 'lerd-pill ' + (running?'accent':ok?'ok':'bad');
@@ -116,7 +119,12 @@ function renderJob(next) {
   const elapsed = Math.max(0, (job.finished || Math.floor(Date.now()/1000))-job.started);
   text('duration', (job.incremental ? tr('Datos nuevos')+' · ' : '') + (job.size ? size(job.size)+' · ' : '') + Math.floor(elapsed/60)+' min '+elapsed%60+
     ' s · ' + (running ? tr('Puedes cambiar de pantalla.') : new Date(job.started*1000).toLocaleString(spanish?'es-ES':'en')));
-  show('useCopy',ok && job.action==='create');
+  show('useCopy',ok && ['create','portable'].includes(job.action));
+  show('openResult',ok);
+  show('transferHelp',ok && (job.path || job.file || '').endsWith('.gpg') && job.action!=='restore');
+  const volumes = (job.projects || []).filter(p=>p.extra);
+  show('volumes',ok && job.action==='restore' && volumes.length>0);
+  text('volumePaths',volumes.map(p=>'.lerd-backup/'+p.name+'/'+p.extra+'/').join(' · '));
   if (running) timer = setTimeout(poll, 1800);
   if (ok && job.action==='verify' && job.file === $('file').value.trim()) {
     verified = job;
@@ -169,7 +177,9 @@ async function run(payload) {
   try {
     const result = await api('run',payload);
     if (payload.action==='create') $('pass').value=$('repeat').value='';
-    if (payload.action==='restore') $('unlock').value='';
+    if (['restore','portable'].includes(payload.action)) {
+      $('unlock').value=''; resetVerification();
+    }
     if (payload.action==='verify') $('file').value=result.job.file;
     renderJob(result.job);
     $('job').scrollIntoView({block:'nearest'});
@@ -188,6 +198,20 @@ $('missing').onchange=$('sql').onchange=$('trusted').onchange=controls;
 $('which').onchange=()=>{ $('sql').checked=false; controls(); };
 $('file').oninput=resetVerification;
 $('useCopy').onclick=()=>selectFile(job.path);
+async function reveal(reveal) {
+  error('');
+  try {
+    const result=await api('browse',{reveal});
+    if (!result.opened) error(tr('Abre esta carpeta manualmente. ')+result.path);
+  } catch(e) { error(e.message); }
+}
+$('openCopies').onclick=()=>reveal('copies');
+$('openResult').onclick=()=>reveal('result');
+$('openVolumes').onclick=()=>reveal('volumes');
+$('portable').onclick=()=>{
+  if (!verified || verified.file!==$('file').value.trim() || !$('restore').reportValidity()) return;
+  run({action:'portable',file:verified.file,password:$('unlock').value,whole:true});
+};
 $('create').onsubmit=e=>{
   e.preventDefault();
   if ($('make').disabled) return;

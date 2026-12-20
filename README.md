@@ -8,7 +8,7 @@ Create an encrypted backup of one registered project or all your sites. Verify t
 
 ## Test the unification candidate
 
-Version **1.4.0** is a local candidate for a single distribution. The catalog submission remains pinned to 1.3.0 until testing is complete. The default branch and the standalone 1.2.0 release have different storage and restore permissions. Both editions use the plugin name `backup`. Keep your existing installation, archives and private settings safe before switching. Finish active jobs and disable any existing schedule first.
+Version **1.5.0** is a local candidate for a single distribution. The catalog submission remains pinned to 1.3.0 until testing is complete. The default branch and the standalone 1.2.0 release have different storage and restore permissions. Both editions use the plugin name `backup`. Keep your existing installation, archives and private settings safe before switching. Finish active jobs and disable any existing schedule first.
 
 Use Lerd 2.0 or later with the dashboard API running, Python 3.11+ and GnuPG on Linux or macOS. On Windows, install dependencies inside the WSL distribution running Lerd. Restic 0.17+ is optional for incremental backups. Lerd handles its own database services.
 
@@ -17,8 +17,8 @@ Test the exact checkout in an isolated Lerd profile. Select the directory contai
 ## What it adds to Lerd
 
 - One dashboard page in English and Spanish with local assets. The language selector overrides the dashboard language. Some diagnostics and CLI messages are in Spanish.
-- Five commands, `backup:plan`, `backup:project`, `backup:all`, `backup:verify` and `backup:restore`.
-- Six loopback-only plugin endpoints. GET `state` and `status` show settings, sites, recent files and job progress. POST `plan`, `browse`, `run` and `settings` preview a selection, browse plugin storage, start a job and save preferences.
+- Six commands, `backup:plan`, `backup:project`, `backup:all`, `backup:verify`, `backup:portable` and `backup:restore`.
+- Six loopback-only plugin endpoints. GET `state` and `status` show settings, sites, recent files and job progress. POST `plan`, `browse`, `run` and `settings` preview a selection, browse or reveal plugin storage, start a job and save preferences.
 - An optional Lerd schedule named `automatic`. It checks every 15 minutes while Lerd runs. It is off by default and requires both Lerd approval and a saved interval with explicit password storage consent.
 - No hooks, MCP tools, scripts injected into sites, notifications, services, container images or framework definitions.
 
@@ -45,17 +45,25 @@ With **Restore SQL databases automatically** enabled and confirmed, Lerd creates
 
 ## Network and credentials
 
-The page uses Lerd's dashboard bridge. The backend sends GET requests to `/api/sites`, `/api/services`, `/api/databases`, `/api/sites/<domain>/nginx` and `/api/services/<service>/config` on Lerd's loopback address. Optional SQL restore sends the chosen database names and dump streams to the same Lerd instance through POST `/api/databases/<service>/create` and `/api/databases/<service>/import`. Only local Lerd API requests use the supplied `X-Lerd-Plugin-Token` header. The client bypasses proxy settings and refuses redirects. The token is not logged, saved, passed to GnuPG, Restic or the export command, or included in backups. Lerd handles connections to its own local SQL services. The plugin sends no data to outside recipients and uses no analytics, remote storage, third-party assets or runtime downloads.
+The page uses Lerd's dashboard bridge. The backend sends GET requests to `/api/sites`, `/api/services`, `/api/databases`, `/api/sites/<domain>/nginx` and `/api/services/<service>/config` on Lerd's loopback address. On an explicit button click, POST `/api/open-folder` sends Lerd a directory under plugin storage to open in the local file manager. The caller can only select the backups folder or the most recent successful result. Optional SQL restore sends the chosen database names and dump streams to the same Lerd instance through POST `/api/databases/<service>/create` and `/api/databases/<service>/import`. Only local Lerd API requests use the supplied `X-Lerd-Plugin-Token` header. The client bypasses proxy settings and refuses redirects. The token is not logged, saved, passed to GnuPG, Restic or the export command, or included in backups. Lerd handles connections to its own local SQL services. The plugin sends no data to outside recipients and uses no analytics, remote storage, third-party assets or runtime downloads.
 
 ## Back up and move a project
 
 1. Open **Create backup**. Check the detected sites and databases, especially custom framework connections. Stop project writes if you need consistency between files and databases. Resolve missing databases or explicitly accept the listed omissions for a manual backup.
 2. Choose a subfolder under `copies/` and a strong passphrase of at least 12 characters. Full backups use GnuPG AES-256. Incremental snapshots share the repository passphrase and reuse matching blocks.
 3. Choose **Verify and restore**. Verification reads the entire backup and checks its structure and integrity. It cannot guarantee that an application starts or a SQL dump will import successfully.
-4. To change computers, copy the encrypted archive yourself to the destination plugin's `copies/` folder. For Restic, transfer the markers and their complete `lerd-restic/` directory together. Keep the password separate. Use only trusted backups.
+4. To change computers, copy the encrypted archive yourself to the destination plugin's `copies/` folder. For a Restic snapshot, create a portable file as described below, or transfer all markers and the complete `lerd-restic/` directory together. Keep the password separate. Use only trusted backups.
 5. Verify the copy on the destination, select a site or all sites and choose a new folder under `restores/`. Move recovered projects into your workspace yourself. Review configuration and link sites with Lerd. SQL dumps remain available under `.lerd-backup/<site>/sql/` whether you import them automatically or manually. SQLite files are already in the project.
 
 The reader accepts formats 1 and 2, including standalone archives. Legacy external data remains staged as files. The catalog edition has separate job state and schedule preferences.
+
+## Moving one snapshot to another machine
+
+A full GnuPG backup is already portable. For an incremental backup, verify a `.lerd-snapshot` marker in **Verify and restore**, then select **Create portable backup**. This includes **all projects in the snapshot**, regardless of any site selected for restore. The plugin streams Restic's snapshot through gzip and GnuPG into a temporary file under `copies/`, using the same passphrase. It decrypts and checks the result before publishing a standalone `portable-*.tar.gz.gpg`. Make room for one full encrypted archive. The original repository stays in place.
+
+Click **Open folder** and copy the resulting file to the external drive in the file manager. At the destination, **Open backups folder** shows where to place the file before verification. When the operating system cannot open the folder, the page displays the path.
+
+**External volumes** from legacy backups stay under `.lerd-backup/<project>/<kind>/` in the new restore directory. Verification checks for the expected nonempty marker file. This does not certify application compatibility or database health. **Show extracted data** opens the metadata directory. Services remain unchanged.
 
 ## Automatic SQL recovery
 
@@ -63,7 +71,7 @@ After verification, select **Restore SQL databases automatically** for a trusted
 
 Backup verifies the encrypted archive again and checks the whole selected set for conflicts before creating any databases. It requests a new database for each distinct destination, skips duplicate references to a shared source and stops on a refused creation, transfer failure or partial import report. There is no automatic drop, fresh import or retry. SQL is executable and may perform privileged operations in the service. Only import dumps you trust. A failure can leave completed or partially populated databases. Keep the recovered files and inspect the server before retrying.
 
-This candidate does not write to arbitrary external drives, capture external OpenShip or Rustrak volumes, or reactivate those volumes. Previous volume backups can be extracted for manual recovery. Copy archives with your file manager. These restrictions remain under review for a unified release.
+This candidate does not write to arbitrary external drives, capture external OpenShip or Rustrak volumes, or reactivate those volumes. Previous volume backups can be extracted for manual recovery. Copy archives with your file manager. Direct exports require a host transfer API ([Lerd #3146](https://github.com/lerd-env/lerd/issues/3146)). Activating a service volume requires host support for that service ([Lerd #3147](https://github.com/lerd-env/lerd/issues/3147)).
 
 ## Command examples
 
@@ -71,6 +79,7 @@ This candidate does not write to arbitrary external drives, capture external Ope
 lerd backup:plan
 lerd backup:project shop --out work
 lerd backup:all --incremental
+lerd backup:portable all-EXAMPLE.lerd-snapshot
 lerd backup:verify work/shop-EXAMPLE.tar.gz.gpg
 lerd backup:restore work/shop-EXAMPLE.tar.gz.gpg --site shop --to recovered
 ```

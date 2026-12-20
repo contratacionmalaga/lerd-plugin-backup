@@ -1,4 +1,4 @@
-# Backup para Lerd · Candidata local 1.4.0
+# Backup para Lerd · Candidata local 1.5.0
 
 Crea copias cifradas de todos los proyectos o de uno y recupera solo los que necesites. La edición del catálogo guarda los archivos dentro de la carpeta de datos que Lerd asigna al plugin. La versión independiente 1.2.0 y esta edición comparten el nombre `backup`. Si cambias de edición, termina primero las tareas, desactiva la programación y conserva tus copias y ajustes.
 
@@ -17,7 +17,9 @@ Esta versión está en pruebas. La PR sigue apuntando a la 1.3.0. Usa un perfil 
 
 ## Trasladar la copia a otro equipo
 
-- Para una copia completa, traslada el archivo `.tar.gz.gpg`. Para una incremental, lleva los archivos `.lerd-snapshot` junto a toda su carpeta `lerd-restic`. Conserva la misma contraseña para las versiones del repositorio.
+- Las copias completas ya son portátiles. Para trasladar una instantánea de Restic, abre **Verificar y restaurar**, selecciona el archivo `.lerd-snapshot`, verifícalo y pulsa **Crear copia portátil**. Se incluyen **todos los proyectos de la instantánea**, aunque hayas elegido uno para restaurar.
+- Deja espacio para un archivo completo. El plugin conserva el repositorio y genera un único `portable-*.tar.gz.gpg` con la misma contraseña. Comprueba el resultado antes de publicarlo en `copies/`. Desde la terminal puedes usar `lerd backup:portable nombre.lerd-snapshot`.
+- Pulsa **Abrir carpeta** y usa el explorador para copiar el archivo cifrado a la unidad externa. Si prefieres llevar todo el historial, copia los marcadores y la carpeta `lerd-restic` completa. Para abrir las copias del otro equipo, usa **Abrir carpeta de copias**. Si Lerd no puede abrir el explorador, el panel te mostrará la ruta.
 - Instala el plugin en el otro ordenador. Abre **Backup** y usa el explorador del sistema para colocar los archivos en la carpeta `copies` indicada en el panel.
 - Pulsa **Verificar y restaurar**, selecciona el archivo y verifica la copia. Elige los proyectos y una carpeta nueva dentro de `restores`. Si quieres importar las bases, activa **Restaurar las bases SQL automáticamente**. Selecciona los servicios originales u otro compatible. Pulsa **Revisar restauración**, revisa cada destino y confirma que confías en el SQL.
 - Los archivos recuperados quedan descifrados. Revisa los proyectos antes de moverlos a tu zona de trabajo y vincularlos en Lerd. Si no has elegido la importación automática, puedes importar los volcados de confianza desde `.lerd-backup/<proyecto>/sql/` usando Lerd. Los archivos SQLite ya están en el proyecto. Revisa los enlaces omitidos en `.lerd-backup/links.json`. Los datos externos de copias antiguas se extraen sin activar volúmenes.
@@ -30,7 +32,11 @@ La restauración comprueba toda la selección antes de crear bases. Si un nombre
 
 Desde la terminal, `--import-db` autoriza la importación en `lerd backup:restore`. Puedes añadir `--service` para indicar un servicio compatible. Por defecto solo se extraen archivos.
 
-Esta candidata no escribe directamente en unidades externas ni captura o activa volúmenes externos de OpenShip y Rustrak. Puedes extraer los datos de volúmenes guardados en copias anteriores. Revisa los ajustes de los servicios y de Nginx antes de aplicarlos manualmente.
+## Volúmenes de copias anteriores
+
+Al verificar copias antiguas de OpenShip o Rustrak se comprueba que el archivo esencial del volumen exista y no esté vacío. Esto no garantiza que la aplicación pueda abrir sus datos. Tras la restauración, **Ver datos extraídos** abre la carpeta `.lerd-backup` del destino. Los volúmenes quedan sin activar. Revisa también los ajustes de los servicios y de Nginx antes de aplicarlos manualmente.
+
+La escritura automática en una unidad externa y la captura o activación de volúmenes ajenos requieren que Lerd incorpore estas funciones. Puedes seguir las propuestas de [transferencias a unidades externas](https://github.com/lerd-env/lerd/issues/3146) y [recuperación de volúmenes](https://github.com/lerd-env/lerd/issues/3147).
 
 ## Programación y privacidad
 

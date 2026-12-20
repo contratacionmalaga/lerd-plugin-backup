@@ -76,6 +76,8 @@ def request(route, *, body=None, content_type="application/json", length=None, o
     try:
         connection.request("GET" if body is None else "POST", "/api/" + route, body=body, headers=headers)
         response = connection.getresponse()
+        if route == "open-folder" and body is not None and response.status == 204:
+            return None
         if optional_tuning and response.status in (400, 404):
             return None  # Lerd uses 400 for services without tuning support.
         check(response.status == 200, f"Lerd API error ({response.status})")
