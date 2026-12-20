@@ -535,7 +535,8 @@ def main(action):
             p.add_argument("--incremental", action="store_true", help="Restic: encrypted incremental snapshot")
             p.add_argument("--out", type=Path, help="Subcarpeta de copies/")
     else:
-        p.add_argument("file", type=Path, help="Archivo .tar.gz.gpg o .lerd-snapshot")
+        hint = "Instantánea .lerd-snapshot" if action == "portable" else "Archivo .tar.gz.gpg o .lerd-snapshot"
+        p.add_argument("file", type=Path, help=hint)
         if action != "portable":
             p.add_argument("--site", help="Seleccionar solo este proyecto")
         if action == "restore":
