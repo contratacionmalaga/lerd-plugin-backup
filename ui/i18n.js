@@ -1,5 +1,16 @@
 'use strict';
 const english = {
+  'Restaurar las bases SQL automáticamente':'Restore SQL databases automatically',
+  'Servicio SQL de destino':'Destination SQL service',
+  'Lerd ejecutará los volcados SQL. Si falla la importación, pueden quedar bases nuevas incompletas.':'Lerd will run the SQL dumps. Failed imports can leave new databases partially populated.',
+  'Confío en el origen y en el contenido SQL de esta copia.':'I trust the source and SQL contents of this backup.',
+  'Lerd no ofrece servicios SQL activos con creación e importación. Los volcados se extraerán a .lerd-backup.':'Lerd has no active SQL service with create and import support. Dumps will be saved in .lerd-backup.',
+  'Solo se crearán bases nuevas. Si alguna ya existe, se cancelará la restauración.':'Only new databases will be created. Restore stops if a database already exists.',
+  'Servicios originales':'Original services',
+  'El servicio original no está disponible. Elige otro compatible o desactiva la importación.':'Original service unavailable. Choose a compatible target or disable SQL import.',
+  'Se crearán e importarán estas bases en Lerd.':'Lerd will create and import these databases.',
+  'Se extraerán los archivos sin ejecutar SQL.':'Files will be restored without running SQL.',
+  'Archivos y bases restaurados':'Files and databases restored',
   'No se admiten enlaces simbólicos.':'Symbolic links are not allowed.',
   'Ruta fuera de los datos del plugin.':'Path outside the plugin storage area.',
   'Lerd no pudo exportar la base de datos. Comprueba el servicio y sus permisos.':'Lerd could not export the database. Check the service and permissions.',

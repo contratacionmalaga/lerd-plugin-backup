@@ -49,13 +49,28 @@ function contents(id, projects) {
     $(id).append(row);
   }
 }
+function selectedSql() {
+  return (verified?.projects || []).filter(p=>!$('which').value || p.name===$('which').value)
+    .flatMap(p=>p.sql || []);
+}
 function controls() {
   $('make').disabled = !!busy() || !planReady || (!$('absent').hidden && !$('missing').checked);
   $('verify').disabled = !!busy();
-  $('apply').disabled = !!busy();
+  $('apply').disabled = !!busy() || ($('sql').checked && !$('trusted').checked);
   $('refresh').disabled = sending;
   for (const field of $('options').querySelectorAll('input,button,select')) field.disabled = !!busy() || !verified;
   show('hint', !verified);
+  const items = selectedSql();
+  const targets = verified?.targets || [];
+  const allowed = items.length>0 && targets.length>0;
+  if (!allowed) $('sql').checked=false;
+  show('sqlOptions',items.length>0);
+  show('autoOption',allowed);
+  show('serviceOption',$('sql').checked);
+  text('restoreNote',!targets.length ?
+    'Lerd no ofrece servicios SQL activos con creación e importación. Los volcados se extraerán a .lerd-backup.' :
+    $('sql').checked ? 'Solo se crearán bases nuevas. Si alguna ya existe, se cancelará la restauración.' :
+    'Los volcados SQL se guardarán en .lerd-backup para importarlos desde Lerd.');
 }
 async function plan() {
   const current = ++revision;
@@ -80,6 +95,7 @@ async function plan() {
   controls();
 }
 function resetVerification() {
+  $('sql').checked = $('trusted').checked = false;
   verified = null; show('verified',false); setOptions('which',[]);
   controls();
 }
@@ -104,6 +120,9 @@ function renderJob(next) {
   if (running) timer = setTimeout(poll, 1800);
   if (ok && job.action==='verify' && job.file === $('file').value.trim()) {
     verified = job;
+    $('sql').checked = $('trusted').checked = false;
+    const targets=job.targets || [];
+    $('service').replaceChildren(new Option(tr('Servicios originales'),''), ...targets.map(s=>new Option(s,s)));
     contents('verified',job.projects); show('verified',true);
     setOptions('which',job.projects.map(p=>p.name)); controls();
   }
@@ -165,7 +184,8 @@ $('tabCreate').onclick=()=>tabs(false);
 $('tabRestore').onclick=()=>tabs(true);
 $('refresh').onclick=init;
 $('scope').onchange=$('testing').onchange=plan;
-$('missing').onchange=$('which').onchange=controls;
+$('missing').onchange=$('sql').onchange=$('trusted').onchange=controls;
+$('which').onchange=()=>{ $('sql').checked=false; controls(); };
 $('file').oninput=resetVerification;
 $('useCopy').onclick=()=>selectFile(job.path);
 $('create').onsubmit=e=>{
@@ -184,14 +204,27 @@ $('beginRestore').onclick=()=>{
   if (!$('target').value.trim()) return error(tr('Escribe una carpeta de destino nueva.'));
   text('confirmText',tr('Se recuperará el contenido de ') + ($('which').value || tr('todos los proyectos')) + tr(' en'));
   text('confirmPath',$('target').value);
-  text('effects',tr('Los volcados SQL se guardarán en .lerd-backup para importarlos desde Lerd.'));
+  const sql=$('sql').checked, target=$('service').value;
+  const destinations=selectedSql().map(pair=>target ? target+'/'+pair.split('/')[1] : pair);
+  if (sql && destinations.some(pair=>!verified.targets.includes(pair.split('/')[0]))) {
+    return error(tr('El servicio original no está disponible. Elige otro compatible o desactiva la importación.'));
+  }
+  error('');
+  $('trusted').checked=false;
+  show('sqlReview',sql);
+  text('sqlList',Array.from(new Set(destinations)).join('\n'));
+  text('effects',sql ? 'Se crearán e importarán estas bases en Lerd.' : 'Se extraerán los archivos sin ejecutar SQL.');
+  controls();
   $('confirm').showModal();
 };
 $('cancel').onclick=()=>$('confirm').close();
 $('apply').onclick=()=>{
+  if ($('sql').checked && !$('trusted').checked) return;
   $('confirm').close();
   if (!verified || verified.file !== $('file').value.trim()) return error(tr('Verifica el archivo seleccionado.'));
   run({action:'restore',confirmed:true,site:$('which').value,file:verified.file,to:$('target').value,
+    sql:$('sql').checked,trusted:$('trusted').checked,confirmedSql:$('sql').checked?selectedSql():[],
+    service:$('sql').checked?$('service').value:'',
     password:$('unlock').value});
 };
 

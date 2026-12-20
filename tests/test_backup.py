@@ -46,16 +46,30 @@ assert Path(sys.argv[7]).is_relative_to(Path(os.environ["LERD_PLUGIN_DATA"]))
 Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
 """)
         self.binary.chmod(0o700)
+        self.settings = {}
+        self.posts = []
+        self.replies = {}
         case = self
 
         class Lerd(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
 
+            def do_POST(self):
+                assert self.headers["X-Lerd-Plugin-Token"] == token
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                case.posts.append((self.path, self.headers["Content-Type"], body))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(case.replies.get(self.path, {"ok": True})).encode())
+
             def do_GET(self):
                 assert self.headers["X-Lerd-Plugin-Token"] == token
                 records = {"/api/sites": case.sites, "/api/databases": case.engines,
-                           "/api/services": case.services}
+                           "/api/services": case.services, **case.settings}
+                if self.path not in records and self.path.endswith("/config"):
+                    self.send_error(400)
+                    return
                 if case.redirect:
                     self.send_response(302)
                     self.send_header("Location", "https://example.invalid/")
@@ -260,6 +274,100 @@ Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
             dashboard.arguments(dict(action="verify", password=self.key.read_text(), file="fake.gpg"))
         self.cli("verify", self.copies / "fake.gpg", ok=False)
         self.assertNotIn("fake.gpg", str(dashboard.browse({})["files"]))
+
+    def sql_fixture(self):
+        for service in ("mariadb-11", "postgres-17"):
+            self.engines.append(dict(service=service, status="active", dump_format="sql",
+                                     supports_create=True, supports_import=True, databases=[]))
+        self.engines[0]["databases"] = [dict(name="sales"), dict(name="logs")]
+        self.sites[0]["databases"] = [dict(service="mariadb-11", database=n) for n in ("sales", "logs")]
+        self.cli("all")
+        self.engines[0]["databases"] = []
+        return next(self.copies.glob("*.gpg"))
+
+    def test_sql_import_opt_in_and_multipart(self):
+        import email.parser
+        archive = self.sql_fixture()
+        self.cli("verify", archive)
+        self.cli("restore", archive, "--to", "files")
+        self.assertEqual(self.posts, [])
+        self.cli("restore", archive, "--site", "sample", "--to", "restored", "--import-db")
+        self.assertEqual(len(self.posts), 4)
+        for index, name in enumerate(("logs", "sales")):
+            create, upload = self.posts[index*2:index*2+2]
+            self.assertEqual(create[0], "/api/databases/mariadb-11/create")
+            self.assertEqual(json.loads(create[2]), {"name": name})
+            self.assertEqual(upload[0], "/api/databases/mariadb-11/import")
+            form = email.parser.BytesParser().parsebytes(
+                b"Content-Type: " + upload[1].encode() + b"\r\n\r\n" + upload[2])
+            fields = [(part.get_param("name", header="content-disposition"), part.get_payload(decode=True))
+                      for part in form.get_payload()]
+            self.assertEqual(fields, [("database", name.encode()), ("file", b"-- mariadb-11/" + name.encode())])
+
+    def test_preflight_has_no_side_effects(self):
+        archive = self.sql_fixture()
+        args = ["restore", archive, "--to", "failed", "--import-db"]
+        self.cli(*args, "--service", "postgres-17", ok=False)
+        self.cli(*args, "--service", "unlisted", ok=False)
+        self.engines[0]["databases"] = [dict(name="sales")]
+        self.cli(*args, ok=False)
+        self.engines[0].update(databases=[], supports_import=False)
+        self.cli(*args, ok=False)
+        self.engines[0].update(supports_import=True)
+        archive.write_bytes(archive.read_bytes()[:-25])
+        self.cli(*args, ok=False)
+        self.assertFalse((self.output / "failed").exists())
+        self.assertEqual(self.posts, [])
+
+    def test_api_failure_stops_and_keeps_staged_files(self):
+        archive = self.sql_fixture()
+        create = "/api/databases/mariadb-11/create"
+        upload = "/api/databases/mariadb-11/import"
+        self.replies[create] = {"ok": False, "error": "concurrent creation"}
+        self.cli("restore", archive, "--to", "race", "--import-db", ok=False)
+        self.assertEqual([p[0] for p in self.posts], [create])
+        self.replies = {upload: {"ok": True, "errors": 1, "issues": ["PRIVATE SQL"]}}
+        result = self.cli("restore", archive, "--to", "partial", "--import-db", ok=False)
+        self.assertNotIn(b"PRIVATE SQL", result.stderr)
+        self.assertEqual([p[0] for p in self.posts], [create, create, upload])
+        self.assertTrue((self.output / "partial/.lerd-backup/sample/sql/mariadb-11/logs.sql").is_file())
+
+    def test_dashboard_trust_and_selection(self):
+        archive = self.sql_fixture()
+        data = dict(file=str(archive), action="restore", sql=True, confirmed=True,
+                    password=self.key.read_text(), to="trust", confirmedSql=["mariadb-11/logs"])
+        with self.assertRaises(ValueError):
+            dashboard.arguments(data)
+        data["trusted"] = True
+        with self.assertRaises(ValueError):
+            backup.read_copy(dashboard.arguments(data))
+        self.assertFalse(self.posts)
+        data["confirmedSql"].append("mariadb-11/sales")
+        data["service"] = "mysql"
+        self.engines.append(dict(service="mysql", status="active", dump_format="sql",
+                                 supports_create=True, supports_import=True, databases=[]))
+        backup.read_copy(dashboard.arguments(data))
+        self.assertEqual([p[0].split("/")[3] for p in self.posts], ["mysql"] * 4)
+
+    def test_lerd_settings_and_legacy_database_mapping(self):
+        self.sites[0].update(domain="shop.test", domains=["shop.test"], services=["cache", "mail"])
+        self.settings = {
+            "/api/sites/shop.test/nginx?scope=server": dict(exists=True, content="# site"),
+            "/api/sites/shop.test/nginx?scope=location": dict(exists=True, content="# location"),
+            "/api/services/cache/config": dict(supported=True, exists=True, content="# service"),
+        }
+        (self.data / "config.json").write_text(json.dumps({
+            "sites": {"sample": {"databases": [{"service": "mysql", "database": "shop"}]}}}))
+        self.engines = [dict(service="mysql", status="active", databases=[dict(name="shop")])]
+        self.cli("project", "sample")
+        self.cli("restore", next(self.copies.glob("*.gpg")), "--to", "config")
+        meta = self.output / "config/.lerd-backup/sample"
+        self.assertEqual((meta / "nginx/shop.test.conf").read_text(), "# site")
+        self.assertEqual((meta / "nginx/shop.test.location.conf").read_text(), "# location")
+        self.assertEqual((meta / "services/cache.conf").read_text(), "# service")
+        self.assertFalse((meta / "services/mail.conf").exists())
+        self.assertTrue((meta / "sql/mysql/shop.sql").is_file())
+        self.assertFalse(self.posts)
 
     def test_schedule(self):
         with patch.object(dashboard, "start", return_value={"id": "test"}) as start:

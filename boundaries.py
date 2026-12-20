@@ -61,16 +61,23 @@ def child_env():
             if k != "LERD_API_TOKEN" and not k.startswith(("RESTIC_", "GPG_", "GNUPG"))}
 
 
-def request(route):
+def request(route, *, body=None, content_type="application/json", length=None, optional_tuning=False):
     url = os.environ.get("LERD_API_URL", "").rstrip("/")
     match = re.fullmatch(r"http://(127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})", url)
     token = os.environ.get("LERD_API_TOKEN")
     check(match and token, "Lerd local API required")
     host = "::1" if match[1] == "[::1]" else "127.0.0.1"
-    connection = http.client.HTTPConnection(host, int(match[2]), timeout=120)
+    headers = {"X-Lerd-Plugin-Token": token}
+    if body is not None:
+        headers["Content-Type"] = content_type
+        if length is not None:
+            headers["Content-Length"] = str(length)
+    connection = http.client.HTTPConnection(host, int(match[2]), timeout=1800 if body is not None else 120)
     try:
-        connection.request("GET", "/api/" + route, headers={"X-Lerd-Plugin-Token": token})
+        connection.request("GET" if body is None else "POST", "/api/" + route, body=body, headers=headers)
         response = connection.getresponse()
+        if optional_tuning and response.status in (400, 404):
+            return None  # Lerd uses 400 for services without tuning support.
         check(response.status == 200, f"Lerd API error ({response.status})")
         return json.load(response)
     finally:

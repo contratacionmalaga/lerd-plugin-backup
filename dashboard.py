@@ -14,6 +14,7 @@ import time
 from types import SimpleNamespace
 
 import backup as b
+import sql_restore
 
 DATA = b.DATA
 STATE = b.private("catalog-job.json")
@@ -85,7 +86,7 @@ def status():
 
 def summary(plans):
     return [dict(name=b.ident(name), databases=[b.dbname(x["database"]) for x in v["sql"]],
-                 missing=v.get("missing", []), extra=v.get("extra")) for name, v in plans.items()]
+                 sql=b.sql_selection({name: v}), missing=v.get("missing", []), extra=v.get("extra")) for name, v in plans.items()]
 
 
 def arguments(data):
@@ -108,7 +109,14 @@ def arguments(data):
         if action == "restore":
             check(data.get("confirmed") is True, "Confirma la restauración.")
             args.to = destination(data.get("to"), True)
-            check(not any(data.get(k) for k in ("sql", "extras", "service")), "Unsupported restore option")
+            check(not data.get("extras"), "Los volúmenes externos solo se extraen.")
+            args.import_db = data.get("sql") is True
+            args.service = b.ident(data["service"]) if data.get("service") else None
+            check(args.import_db or not args.service, "Selecciona la importación SQL.")
+            if args.import_db:
+                args.confirmed_sql = data.get("confirmedSql")
+                check(data.get("trusted") is True and isinstance(args.confirmed_sql, list)
+                      and args.confirmed_sql, "Confirma que confías en el SQL de la copia.")
     return args
 
 
@@ -178,10 +186,16 @@ def worker():
                 save(job)
                 plans = b.read_copy(args)
                 if args.action == "restore":
-                    job.update(path=str(args.to))
+                    job.update(path=str(args.to), imported=args.import_db)
+                elif any(plan["sql"] for plan in plans.values()):
+                    try:
+                        job["targets"] = sorted(sql_restore.available())
+                    except (OSError, ValueError, KeyError):
+                        job["targets"] = []
             job.update(projects=summary(plans))
         job.update(state="done", message={"create": "Copia cifrada creada", "verify": "Copia verificada",
-                                         "restore": "Restauración completada"}[args.action])
+                                         "restore": ("Archivos y bases restaurados" if job.get("imported")
+                                                     else "Restauración completada")}[args.action])
     except Exception as exc:
         job.update(state="error", message=explain(exc))
     job.update(finished=int(time.time()))

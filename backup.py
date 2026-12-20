@@ -20,6 +20,7 @@ import tempfile
 import uuid
 
 import snapshots
+import sql_restore
 from boundaries import (DATA, COPIES, RESTORES, check, ident, dbname, private,
                         confined, prepare, request, child_env)
 
@@ -100,6 +101,8 @@ def inventory(selected=None, testing=False):
     sites = registered()
     engines = services()
     plans = {}
+    config = private("config.json")
+    overrides = json.loads(config.read_text()).get("sites", {}) if config.is_file() else {}
     for site in sites:
         name = ident(site["name"])
         if selected and name != selected:
@@ -112,7 +115,11 @@ def inventory(selected=None, testing=False):
         check(name not in ("manifest.json", "links.json") and name not in plans, "Reserved site name")
         site["path"] = str(root)
         sql, missing, unlisted = [], [], []
-        dbs = databases(root, site, engines)
+        options = overrides.get(name, {})
+        if "databases" in options:
+            dbs = {(ident(x["service"]), dbname(x["database"])) for x in options["databases"]}
+        else:
+            dbs = databases(root, site, engines)
         for service, db in sorted(dbs):
             engine = engines.get(service)
             if not engine or not engine["active"]:
@@ -196,6 +203,35 @@ def dump_path(name, item):
     return f"{META}/{ident(name)}/sql/{ident(item['service'])}/{dbname(item['database'])}.sql"
 
 
+def export_settings(plans, work):
+    # Read only overrides exposed by Lerd for sites selected for this backup.
+    tuning = {}
+    for name, plan in plans.items():
+        site = plan["site"]
+        folder = work / META / ident(name)
+        domains = set(site.get("domains") or [])
+        if site.get("domain"):
+            domains.add(site["domain"])
+        for domain in sorted(domains):
+            ident(domain)
+            for scope, suffix in (("server", ".conf"), ("location", ".location.conf")):
+                data = request(f"sites/{domain}/nginx?scope={scope}")
+                if data.get("exists") is True:
+                    path = folder / "nginx" / (domain + suffix)
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(data["content"])
+        services = set(site.get("services") or []) | {item["service"] for item in plan["sql"]}
+        for service in sorted(services):
+            ident(service)
+            if service not in tuning:
+                tuning[service] = request(f"services/{service}/config", optional_tuning=True)
+            data = tuning[service]
+            if data and data.get("supported") and data.get("exists"):
+                path = folder / "services" / (service + ".conf")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(data["content"])
+
+
 def export_sql(plans, work):
     for name, plan in plans.items():
         for item in plan["sql"]:
@@ -228,6 +264,10 @@ def write_archive(stream, plans, work, raw=False):
             tree(tar, root, name, work, links)
             add_bytes(tar, dest + "/site.json", site)
             add_bytes(tar, dest + "/inventory.json", plan)
+            for kind in ("nginx", "services"):
+                directory = work / dest / kind
+                if directory.is_dir():
+                    tar.add(directory, dest + "/" + kind)
             for item in plan["sql"]:
                 relative = dump_path(name, item)
                 tar.add(work / relative, relative, recursive=False)
@@ -295,6 +335,7 @@ def create(args, plans):
     key = secret(args, True)
     with tempfile.TemporaryDirectory(dir=DATA) as workname:
         work = Path(workname)
+        export_settings(plans, work)
         export_sql(plans, work)
         if getattr(args, "incremental", False):
             return snapshots.create(dest, plans, work, key)
@@ -397,6 +438,11 @@ def extract(stream, stage, site, raw=False):
         return plans, links, directories
 
 
+def sql_selection(plans):
+    return [f"{ident(item['service'])}/{dbname(item['database'])}"
+            for plan in plans.values() for item in plan["sql"]]
+
+
 def read_copy(args):
     args.file = confined(args.file, COPIES)
     check(args.file.is_file() and args.file.suffix in (".gpg", snapshots.SUFFIX), "Invalid backup")
@@ -424,6 +470,13 @@ def read_copy(args):
                 print("AVISO: base ausente en origen:", absent)
             print("Verificado:", name, "· SQL:", len(plan["sql"]), "· extra:", plan["extra"] or "-")
         if stage:
+            jobs = []
+            if getattr(args, "import_db", False):
+                if hasattr(args, "confirmed_sql"):
+                    check(args.confirmed_sql == sql_selection(plans), "Verifica de nuevo las bases seleccionadas.")
+                entries = [(item["service"], item.get("engine"), item["database"], stage / dump_path(name, item))
+                           for name, plan in plans.items() for item in plan["sql"]]
+                jobs = sql_restore.preflight(entries, args.service)
             restore_links(links, plans, stage)
             with (stage / META / "links.json").open("x") as f:
                 json.dump(
@@ -434,6 +487,8 @@ def read_copy(args):
             stage.rename(target)
             print("Archivos restaurados:", target, flush=True)
             print("Configuración y datos:", target / META, flush=True)
+            if jobs:
+                sql_restore.restore([(svc, db, target / path.relative_to(stage)) for svc, db, path in jobs])
     return plans
 
 
@@ -453,10 +508,15 @@ def main(action):
         p.add_argument("file", type=Path, help="Archivo .tar.gz.gpg o .lerd-snapshot")
         p.add_argument("--site", help="Seleccionar solo este proyecto")
         if action == "restore":
+            p.add_argument("--import-db", action="store_true",
+                           help="Confiar en los volcados SQL y restaurarlos en bases nuevas mediante Lerd")
+            p.add_argument("--service", type=ident, help="Servicio SQL compatible de destino")
             p.add_argument("--to", required=True, type=Path, help="Carpeta nueva en restores/")
     if action != "plan":
         p.add_argument("--key-file", type=Path, help="Fichero privado en keys/")
     args = p.parse_args()
+    if action == "restore" and args.service and not args.import_db:
+        p.error("--service requiere --import-db")
     if action in ("verify", "restore"):
         read_copy(args)
     else:
