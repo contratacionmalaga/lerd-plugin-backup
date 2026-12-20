@@ -1,6 +1,6 @@
 # Lerd Backup
 
-Back up a [Lerd](https://lerd.sh) project or an entire local workspace, then restore one project or all of them into a new directory. Use the dashboard or the CLI. The dashboard follows Lerd's language for Spanish and uses English otherwise. Some command output and diagnostics are in Spanish.
+Back up a [Lerd](https://lerd.sh) project or an entire local workspace, then restore one project or all of them into a new directory. Use the dashboard or the CLI. The dashboard follows Lerd's language for Spanish and uses English otherwise. Switch languages with the selector in the header. Some command output and diagnostics are in Spanish.
 
 [Guía en español](DOCS.md) · [License](LICENSE) · [Tests](https://github.com/contratacionmalaga/lerd-plugin-backup/actions)
 

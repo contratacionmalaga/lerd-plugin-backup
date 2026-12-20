@@ -1,5 +1,19 @@
 'use strict';
 const english = {
+  'Idioma':'Language','La contraseña debe tener 12 caracteres.':'Use at least 12 characters.',
+  'La clave debe ser un archivo privado en Linux (chmod 600).':'The key must be a private file (chmod 600).',
+  'Elige una carpeta de trabajo visible.':'Choose a visible working folder.',
+  'Elige un destino fuera de los sitios y sus datos.':'Choose a destination outside projects and their data.',
+  'No se pudo completar la operación. Revisa el archivo, la configuración y los servicios locales.':'Check the archive, configuration and local services.',
+  'No se pudo completar la operación.':'Operation failed.',
+  'Se requiere POST.':'POST required.',
+  'Selecciona un archivo .gpg o .lerd-snapshot.':'Select a .gpg or .lerd-snapshot file.',
+  'El destino debe ser una carpeta.':'The destination must be a folder.',
+  'Introduce una contraseña de 12 caracteres como mínimo.':'Enter a passphrase of at least 12 characters.',
+  'Ya hay una operación en curso.':'An operation is already in progress.',
+  'No es una copia de este plugin':'Not a Lerd Backup archive',
+  'Error de Podman o del motor SQL. Comprueba el servicio y sus permisos. Si importabas, revisa las bases creadas.':'Check Podman, the SQL service and permissions. If importing, inspect the new databases.',
+  'Error de Podman o del motor SQL.':'Check Podman and the SQL service.',
   'Almacenamiento y programación':'Storage and schedule','Almacenamiento':'Storage',
   'Carpeta predeterminada':'Default folder','Usar copias incrementales por defecto':'Use incremental backups by default',
   'Restic guarda los bloques nuevos en lerd-restic. Conserva la carpeta y los archivos .lerd-snapshot juntos. Usa la misma contraseña para todas las versiones del repositorio.':'Restic stores new blocks in lerd-restic. Keep the directory and .lerd-snapshot files together. Use the same passphrase for all versions in one repository.',
@@ -66,9 +80,25 @@ const english = {
   'No se encuentra la carpeta.':'Folder not found.',
   'Cierra OpenShip antes de copiar su base embebida.':'Close OpenShip before backing up its embedded database.'
 };
-const language = new URLSearchParams(location.search).get('lang') || navigator.language;
+const localeParams = new URLSearchParams(location.search);
+const language = localeParams.get('backupLang') || localeParams.get('lang') || navigator.language;
 const spanish = language.toLowerCase().startsWith('es');
-const tr = value => !spanish && Object.hasOwn(english, value) ? english[value] : value;
+const selector = document.getElementById('language');
+selector.value = spanish ? 'es' : 'en';
+selector.onchange = () => {
+  localeParams.set('backupLang', selector.value);
+  location.replace(location.pathname + '?' + localeParams.toString());
+};
+const messages = {'Guardando ':'Saving ', 'Exportando ':'Exporting ', 'Importando en ':'Importing into ',
+  'Archivos restaurados: ':'Restored files: ', 'Verificado: ':'Verified: ', 'Datos instalados: ':'Data installed: '};
+function tr(value) {
+  if (spanish || typeof value !== 'string') return value;
+  if (Object.hasOwn(english,value)) return english[value];
+  for (const [prefix,replacement] of Object.entries(messages)) {
+    if (value.startsWith(prefix)) return replacement + value.slice(prefix.length);
+  }
+  return value;
+}
 if (!spanish) {
   document.documentElement.lang = 'en';
   document.title = 'Lerd Backup';

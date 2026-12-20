@@ -24,7 +24,11 @@ def engine_for(service, configured=None):
 
 
 # Only static shell code. Credentials stay in the container. SQL is a separate argument.
-_MY = 'export MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}"; exec "$@"'
+_MY = ('export MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}"; '
+       'client=$1; shift; '
+       'for socket in "$MYSQL_UNIX_PORT" /var/run/mysqld/mysqld.sock /var/lib/mysql/mysql.sock /tmp/mysql.sock; do '
+       'if [ -S "$socket" ]; then exec "$client" --socket="$socket" "$@"; fi; done; '
+       'exec "$client" "$@"')
 _PG = ('export PGPASSWORD="${POSTGRES_PASSWORD:-}"; export PGUSER="${POSTGRES_USER:-postgres}"; '
        'unset PGHOST PGHOSTADDR PGSERVICE; exec "$@"')
 

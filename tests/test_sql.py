@@ -52,4 +52,7 @@ class SQLRoundTrip(unittest.TestCase):
                 server.restore(dict(database="sample", charset=charset, collation=collation), dump)
                 self.assertEqual(query("SELECT value FROM example"), "42")
         finally:
-            sp.run(["podman", "stop", "-t", "15", server.container], check=True)
+            if engine == "mysql":
+                sp.run(server.command("mysqladmin", "--protocol=socket", "-uroot", "shutdown"),
+                       timeout=30, check=False)
+            sp.run(["podman", "stop", "--ignore", "-t", "15", server.container], check=True)
