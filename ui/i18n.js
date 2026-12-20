@@ -1,0 +1,84 @@
+'use strict';
+const english = {
+  'Almacenamiento y programación':'Storage and schedule','Almacenamiento':'Storage',
+  'Carpeta predeterminada':'Default folder','Usar copias incrementales por defecto':'Use incremental backups by default',
+  'Restic guarda los bloques nuevos en lerd-restic. Conserva la carpeta y los archivos .lerd-snapshot juntos. Usa la misma contraseña para todas las versiones del repositorio.':'Restic stores new blocks in lerd-restic. Keep the directory and .lerd-snapshot files together. Use the same passphrase for all versions in one repository.',
+  'Programación':'Schedule','Frecuencia':'Frequency','Desactivada':'Off','Cada hora':'Hourly','Cada 6 horas':'Every 6 hours','Cada 12 horas':'Every 12 hours','Cada día':'Daily','Cada semana':'Weekly',
+  'Autorizo guardar la contraseña sin cifrar en un archivo privado de mi usuario (0600) para las tareas automáticas.':'Allow scheduled jobs to store my passphrase unencrypted in a private file (0600) in my account.',
+  'La carpeta debe existir. Autoriza también la programación en Plugins de Lerd. Se comprueba cada 15 minutos mientras Lerd está activo. Al desactivar y guardar se elimina la clave de la configuración.':'Choose an existing folder. Also allow scheduling in Lerd Plugins. Lerd checks every 15 minutes while running. Turn scheduling off and save to remove the stored passphrase.',
+  'Guardar ajustes':'Save settings','Ajustes guardados':'Settings saved','Incremental con Restic':'Incremental with Restic',
+  'Archivo .gpg o .lerd-snapshot':'File (.gpg or .lerd-snapshot)','Instala Restic 0.17 o superior para habilitar las copias incrementales.':'Install Restic 0.17 or newer to enable incremental backups.',
+  'Conserva el archivo .lerd-snapshot junto a la carpeta lerd-restic.':'Keep the .lerd-snapshot file next to the lerd-restic directory.',
+  'Carpeta de almacenamiento':'Storage folder','Sin copias en esta carpeta.':'No backups in this folder.',
+  'Último inicio':'Last start','Datos nuevos':'New data',
+  'Copia completa en un archivo .gpg':'Full backup in one .gpg file',
+  'Proyectos de Lerd':'Lerd projects',
+  'Código, configuración y bases de datos de tus proyectos.':'Back up project files, configuration and databases.',
+  'Actualizar':'Refresh', 'Crear copia':'Create backup', 'Verificar y restaurar':'Verify and restore',
+  'Abrir copia':'Open backup', 'Origen':'Source', 'Consultando…':'Loading…',
+  'Proyecto':'Project', 'Todos los proyectos':'All projects',
+  'Incluir bases de pruebas (_testing)':'Include test databases (_testing)',
+  'Contenido de la copia':'Backup contents', 'No disponible en el servidor':'Missing on server',
+  'Continuar sin las bases indicadas':'Continue without the listed databases',
+  'Destino y cifrado':'Destination and encryption', 'Guardar en':'Save to', 'Explorar':'Browse',
+  'Carpeta local o unidad de Windows en WSL. Se creará si no existe.':'Choose a local folder or Windows drive on WSL. Missing folders will be created.',
+  'Contraseña de la copia':'Backup passphrase', 'Repetir contraseña':'Confirm passphrase',
+  'Guarda la contraseña por separado. La necesitarás para recuperar los archivos.':'Keep the passphrase separately. You will need it to recover your files.',
+  'Crear copia cifrada':'Create encrypted backup', 'Archivo de copia':'Backup file', 'Copias recientes':'Recent backups',
+  'Ruta del archivo .gpg':'Path to .gpg file', 'Verificar copia':'Verify backup',
+  'La verificación comprueba la integridad y muestra los proyectos incluidos. Usa Explorar para buscar copias en otra unidad.':'Verify the archive to check integrity and list projects. Browse to find backups on another drive.',
+  'Restauración':'Restore', 'Selecciona un archivo y verifica la copia para habilitar estas opciones.':'Select and verify a backup to enable these options.',
+  'Proyecto de la copia':'Archived project', 'Carpeta local nueva':'New local folder',
+  'La carpeta debe estar libre. Se guardarán los archivos y la configuración sin sustituir proyectos.':'Choose a folder that does not exist. Existing projects stay untouched.',
+  'Crear e importar bases SQL nuevas':'Create and import new SQL databases',
+  'Servicio SQL de destino':'Destination SQL service',
+  'Instalar los datos externos de OpenShip o Rustrak':'Install OpenShip or Rustrak external data',
+  'Revisar restauración':'Review restore', 'Elegir carpeta':'Choose folder','Cerrar':'Close','Subir':'Up','Ir':'Go',
+  'Confirmar restauración':'Confirm restore',
+  'Restaura solo copias de confianza. Si la importación falla, pueden quedar bases nuevas parcialmente importadas.':'Only restore trusted archives. Failed imports may leave partially populated new databases.',
+  'Cancelar':'Cancel', 'Restaurar ahora':'Restore now', 'Mínimo 12 caracteres':'At least 12 characters',
+  'Selecciona una copia':'Select a backup', 'Usar el servicio original':'Use original service',
+  'Operación en curso':'Operation in progress', 'Ruta de la carpeta':'Folder path', 'Operación':'Operation',
+  'Archivos':'Files', 'Código y configuración':'Code and configuration', ' · Datos externos':' · External data',
+  'Ausentes: ':'Missing: ', 'Los datos se extraen a .lerd-backup. ':'Data is extracted to .lerd-backup. ',
+  'Solo se activarán los destinos seleccionados que estén libres.':'Only missing destinations can be activated.',
+  'No se modificará ningún servicio.':'No services will be modified.',
+  'Leyendo inventario…':'Reading inventory…', 'Sin inventario':'Inventory unavailable',
+  '1 proyecto':'1 project', ' proyectos':' projects', '0 proyectos':'0 projects',
+  'Creación de copia':'Backup', 'Verificación':'Verification', 'En curso':'In progress',
+  'Completada':'Completed', 'No completada':'Failed', ' · Bases omitidas: ':' · Skipped databases: ',
+  'Puedes cambiar de pantalla.':'You can leave this page.', 'Sin conexión con Lerd. Reintentando…':'Reconnecting to Lerd…',
+  'Elegir':'Choose', 'No hay sitios registrados.':'No sites registered.',
+  'Las contraseñas no coinciden.':'Passphrases do not match.', 'Escribe una carpeta de destino nueva.':'Enter a new destination folder.',
+  'Se recuperará el contenido de ':'Restore ', 'todos los proyectos':'all projects', ' en':' into',
+  'Se importará el SQL en ':'Import SQL into ', 'los servicios originales':'the original services',
+  'No se importará SQL. ':'SQL will not be imported. ', 'Se instalarán los datos externos.':'External data will be installed.',
+  'No se activarán volúmenes externos.':'External volumes will not be activated.',
+  'Verifica el archivo seleccionado.':'Verify the selected file.', 'Cargando…':'Loading…', 'Carpeta ›':'Folder ›',
+  'No hay copias .gpg aquí.':'No .gpg files here.', 'Carpeta sin subcarpetas.':'No subfolders.',
+  'Seleccionar copia':'Choose backup', 'Guardar copias en':'Save backups in', 'Carpeta para la restauración':'Restore destination',
+  'Inicio':'Home', 'Copias CLI':'CLI backups', 'Copia cifrada creada':'Encrypted backup created',
+  'Copia verificada':'Backup verified', 'Restauración completada':'Restore complete',
+  'Preparando la operación…':'Preparing…', 'Consultando bases de datos…':'Checking databases…',
+  'Descifrando y verificando…':'Decrypting and verifying…',
+  'El destino ya existe. Escribe el nombre de una carpeta nueva.':'Destination already exists. Enter a new folder name.',
+  'No se pudo procesar la copia. Comprueba la contraseña y la integridad del archivo.':'Check your passphrase and the integrity of the archive.',
+  'No se encuentra la carpeta.':'Folder not found.',
+  'Cierra OpenShip antes de copiar su base embebida.':'Close OpenShip before backing up its embedded database.'
+};
+const language = new URLSearchParams(location.search).get('lang') || navigator.language;
+const spanish = language.toLowerCase().startsWith('es');
+const tr = value => !spanish && Object.hasOwn(english, value) ? english[value] : value;
+if (!spanish) {
+  document.documentElement.lang = 'en';
+  document.title = 'Lerd Backup';
+  const walker = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const value = node.data.trim();
+    if (value) node.data = node.data.replace(value, tr(value));
+  }
+  for (const attr of ['placeholder','aria-label']) {
+    for (const node of document.querySelectorAll('['+attr+']')) node.setAttribute(attr,tr(node.getAttribute(attr)));
+  }
+}

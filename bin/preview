@@ -1,0 +1,2 @@
+#!/bin/sh
+exec python3 -B "$LERD_PLUGIN_DIR/dashboard.py" plan

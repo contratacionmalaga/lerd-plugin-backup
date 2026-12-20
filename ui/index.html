@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Copias de seguridad</title>
+<style>
+*{box-sizing:border-box} [hidden]{display:none!important}
+main{max-width:1120px;margin:auto;padding:16px;display:grid;gap:16px}
+h2,h3,p{margin:0} h3+small{display:block;margin-top:5px}
+.lerd-tabs{flex-wrap:wrap}.top,.actions,.line,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.top,.row{justify-content:space-between}
+.line{flex-wrap:nowrap}.line>input,.line>select{flex:1;min-width:0}
+.stack,.form,.group{display:grid;gap:14px;min-width:0}
+.group{gap:7px}.form{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:20px}
+.section{padding:18px;display:grid;gap:16px;min-width:0}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+input:not([type=checkbox]),select{width:100%;min-width:0}
+label.check{display:flex;gap:8px;align-items:baseline}
+.lerd-row{display:flex;align-items:center;gap:8px;min-width:0}
+.lerd-row span:first-child,.spread{flex:1;min-width:0}
+.lerd-card,.lerd-row,small,p,.lerd-mono,button{overflow-wrap:anywhere}
+.lerd-row button{max-width:100%;white-space:normal;text-align:left}
+.actions{justify-content:flex-end}
+dialog{max-width:min(620px,96vw);width:100%}
+#entries{max-height:42vh;overflow:auto}#entries button{display:flex;align-items:center;gap:10px;flex:1}
+#entries svg,.line svg{width:16px;height:16px;flex-shrink:0}
+progress{width:100%;height:8px}#job{gap:9px}
+details summary{cursor:pointer}details p{margin:7px 0}
+#sites .lerd-row,#verified .lerd-row{flex-wrap:wrap}
+@media(max-width:820px){.form{grid-template-columns:1fr}.section{padding:14px}main{padding:8px}}
+@media(max-width:480px){.pair{grid-template-columns:1fr}.line{flex-wrap:wrap}.line input{flex-basis:100%}}
+</style></head>
+<body>
+<main>
+<header class="top"><div class="group"><h2>Proyectos de Lerd</h2><p class="lerd-muted">Código, configuración y bases de datos de tus proyectos.</p></div><button id="refresh" type="button">Actualizar</button></header>
+<nav class="lerd-tabs" aria-label="Operación"><button id="tabCreate" aria-selected="true">Crear copia</button><button id="tabRestore" aria-selected="false">Verificar y restaurar</button><button id="tabSettings" aria-selected="false">Almacenamiento y programación</button></nav>
+<section id="job" hidden class="lerd-card section" aria-live="polite">
+<div class="row"><strong id="jobTitle"></strong><span id="jobState" class="lerd-pill"></span></div>
+<progress id="progress" aria-label="Operación en curso"></progress>
+<p id="message"></p><p id="resultPath" class="lerd-mono"></p>
+<div class="row"><small class="lerd-muted" id="duration"></small><button type="button" id="useCopy" hidden>Abrir copia</button></div>
+</section>
+<p id="error" role="alert" hidden></p>
+<form id="create" class="form" autocomplete="off">
+<div class="stack">
+<section class="lerd-card section">
+<div class="row"><h3>Origen</h3><span class="lerd-pill accent" id="count">Consultando…</span></div>
+<label class="group">Proyecto<select id="scope"><option value="">Todos los proyectos</option></select></label>
+<label class="check"><input type="checkbox" id="testing"> Incluir bases de pruebas (_testing)</label>
+<div class="group"><div class="lerd-label">Contenido de la copia</div><div id="sites" class="lerd-card flush"></div></div>
+<div class="group" id="absent" hidden><div><span class="lerd-pill warn">No disponible en el servidor</span></div><p id="absentList" class="lerd-mono"></p><label class="check"><input type="checkbox" id="missing">Continuar sin las bases indicadas</label></div>
+<p id="warning" class="lerd-muted" hidden></p>
+</section>
+</div>
+<section class="lerd-card section">
+<h3>Destino y cifrado</h3>
+<div class="group"><label for="out">Guardar en</label><div class="line"><input id="out" required spellcheck="false"><button type="button" id="chooseOut">Explorar</button></div><small class="lerd-muted">Carpeta local o unidad de Windows en WSL. Se creará si no existe.</small></div>
+<label class="check"><input type="checkbox" id="incremental"> Incremental con Restic</label><small id="incNote" class="lerd-muted"></small>
+<label class="group">Contraseña de la copia<input id="pass" type="password" minlength="12" maxlength="1024" autocomplete="new-password" required placeholder="Mínimo 12 caracteres"></label>
+<label class="group">Repetir contraseña<input id="repeat" type="password" required autocomplete="new-password"></label>
+<p class="lerd-muted">Guarda la contraseña por separado. La necesitarás para recuperar los archivos.</p>
+<div class="row"><span id="format" class="lerd-pill">GPG · AES-256</span><button class="primary" id="make" disabled>Crear copia cifrada</button></div>
+</section>
+</form>
+<form id="restore" class="form" hidden autocomplete="off">
+<section class="lerd-card section">
+<h3>Archivo de copia</h3>
+<div id="recentBox" class="group" hidden><div class="lerd-label">Copias recientes</div><div class="lerd-card flush" id="recent"></div></div>
+<div class="group"><label for="file">Archivo .gpg o .lerd-snapshot</label><div class="line"><input id="file" placeholder="Selecciona una copia" required spellcheck="false"><button type="button" id="chooseFile">Explorar</button></div></div>
+<label class="group">Contraseña de la copia<input id="unlock" type="password" minlength="12" required autocomplete="off"></label>
+<div class="actions"><button id="verify" class="primary">Verificar copia</button></div>
+<div id="verified" class="lerd-card flush" hidden></div>
+<small class="lerd-muted">La verificación comprueba la integridad y muestra los proyectos incluidos. Usa Explorar para buscar copias en otra unidad.</small>
+</section>
+<section class="lerd-card section">
+<h3>Restauración</h3>
+<p id="hint" class="lerd-muted">Selecciona un archivo y verifica la copia para habilitar estas opciones.</p>
+<div id="options" class="stack">
+<label class="group">Proyecto de la copia<select id="which"><option value="">Todos los proyectos</option></select></label>
+<div class="group"><label for="target">Carpeta local nueva</label><div class="line"><input id="target" spellcheck="false"><button id="chooseTarget" type="button">Explorar</button></div><small class="lerd-muted">La carpeta debe estar libre. Se guardarán los archivos y la configuración sin sustituir proyectos.</small></div>
+<label id="sqlOption" class="check"><input id="sql" type="checkbox"> Crear e importar bases SQL nuevas</label>
+<label class="group" id="serviceOption" hidden>Servicio SQL de destino<input id="service" placeholder="Usar el servicio original"></label>
+<label id="extrasOption" class="check"><input id="extras" type="checkbox"> Instalar los datos externos de OpenShip o Rustrak</label>
+<p class="lerd-muted" id="restoreNote">Los volcados SQL y los datos externos quedarán en .lerd-backup.</p>
+<div class="actions"><button class="primary" id="beginRestore" type="button">Revisar restauración</button></div>
+</div></section>
+</form>
+<form id="settings" class="form" hidden autocomplete="off">
+<section class="lerd-card section">
+<h3>Almacenamiento</h3>
+<label for="storage">Carpeta predeterminada</label>
+<div class="line"><input id="storage" required spellcheck="false"><button type="button" id="browseStorage">Explorar</button></div>
+<label class="check"><input type="checkbox" id="preferInc"> Usar copias incrementales por defecto</label>
+<p class="lerd-muted">Restic guarda los bloques nuevos en lerd-restic. Conserva la carpeta y los archivos .lerd-snapshot juntos. Usa la misma contraseña para todas las versiones del repositorio.</p>
+<p id="resticNote" class="lerd-muted"></p>
+</section>
+<section class="lerd-card section">
+<h3>Programación</h3>
+<label class="group">Frecuencia<select id="interval">
+<option value="0">Desactivada</option><option value="1">Cada hora</option><option value="6">Cada 6 horas</option><option value="12">Cada 12 horas</option><option value="24">Cada día</option><option value="168">Cada semana</option>
+</select></label>
+<div id="scheduleOptions" class="stack" hidden>
+<label class="group">Proyecto<select id="scheduledSite"></select></label>
+<label class="check"><input type="checkbox" id="scheduledTesting"> Incluir bases de pruebas (_testing)</label>
+<label class="group">Contraseña de la copia<input id="scheduledPass" type="password" minlength="12" maxlength="1024" autocomplete="new-password"></label>
+<label class="group">Repetir contraseña<input id="scheduledRepeat" type="password" autocomplete="new-password"></label>
+<label class="check"><input type="checkbox" id="consent"> Autorizo guardar la contraseña sin cifrar en un archivo privado de mi usuario (0600) para las tareas automáticas.</label>
+<p class="lerd-muted">La carpeta debe existir. Autoriza también la programación en Plugins de Lerd. Se comprueba cada 15 minutos mientras Lerd está activo. Al desactivar y guardar se elimina la clave de la configuración.</p>
+</div>
+<button class="primary" id="saveSettings">Guardar ajustes</button><p id="saved" role="status"></p>
+</section></form>
+<dialog id="picker"><div class="stack">
+<div class="row"><h3 id="pickerTitle">Elegir carpeta</h3><button type="button" id="closePick" aria-label="Cerrar">Cerrar</button></div>
+<div class="lerd-toolbar" id="places"></div>
+<div class="line"><button id="up" type="button">Subir</button><input id="location" aria-label="Ruta de la carpeta" spellcheck="false"><button id="go" type="button">Ir</button></div>
+<div class="lerd-card flush" id="entries"></div>
+<p id="pickError" role="alert"></p>
+<div class="actions"><button id="pick" type="button" class="primary">Elegir carpeta</button></div>
+</div></dialog>
+<dialog id="confirm"><div class="stack">
+<h3>Confirmar restauración</h3><p id="confirmText"></p><p class="lerd-mono" id="confirmPath"></p>
+<p id="effects"></p><p class="lerd-muted">Restaura solo copias de confianza. Si la importación falla, pueden quedar bases nuevas parcialmente importadas.</p>
+<div class="lerd-toolbar actions"><button type="button" id="cancel">Cancelar</button><button type="button" id="apply" class="primary">Restaurar ahora</button></div>
+</div></dialog>
+</main><script src="lerd.js"></script><script src="i18n.js"></script><script src="app.js"></script>
+</body></html>

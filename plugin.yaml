@@ -1,0 +1,28 @@
+api_version: 1
+name: backup
+lerd: ">=2.0"
+platforms: [linux, macos]
+version: 1.2.0
+description: Encrypted project backups and selective restores for Linux, WSL and macOS
+docs: DOCS.md
+requires: [python3, gpg, podman]
+commands:
+  - {name: plan, usage: Ver proyectos y bases sin crear una copia, run: bin/plan}
+  - {name: all, usage: Guardar todos los sitios, run: bin/all}
+  - {name: project, usage: Guardar un sitio por nombre, run: bin/project}
+  - {name: verify, usage: Leer y verificar una copia cifrada, run: bin/verify}
+  - {name: restore, usage: Restaurar todos los sitios o uno en una ruta nueva, run: bin/restore}
+
+icon: ui/icon.svg
+screenshots: [docs/panel.png]
+ui:
+  page: {title: Backup, icon: ui/icon.svg, entry: ui/index.html}
+api:
+  - {path: state, methods: [GET], run: bin/state, loopback_only: true, timeout: 2m}
+  - {path: status, methods: [GET], run: bin/status, loopback_only: true, timeout: 2m}
+  - {path: plan, methods: [POST], run: bin/preview, loopback_only: true, timeout: 2m}
+  - {path: browse, methods: [POST], run: bin/browse, loopback_only: true, timeout: 2m}
+  - {path: run, methods: [POST], run: bin/run, loopback_only: true, timeout: 2m}
+  - {path: settings, methods: [POST], run: bin/settings, loopback_only: true}
+schedules:
+  - {name: automatic, every: 15m, run: bin/automatic}
