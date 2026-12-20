@@ -1,2 +1,2 @@
 #!/bin/sh
-exec python3 "$LERD_PLUGIN_DIR/backup.py" project "$@"
+exec python3 -B "$LERD_PLUGIN_DIR/backup.py" project "$@"

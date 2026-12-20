@@ -1,91 +1,75 @@
-# Lerd Backup
+# Backup for Lerd
 
-Back up a [Lerd](https://lerd.sh) project or an entire local workspace, then restore one project or all of them into a new directory. Use the dashboard or the CLI. The dashboard follows Lerd's language for Spanish and uses English otherwise. Switch languages with the selector in the header. Some command output and diagnostics are in Spanish.
+Create an encrypted backup of one registered project or all your sites. Verify the archive and recover one or more projects into a new directory. This is a community plugin under the [MIT license](LICENSE).
 
-[Guía en español](DOCS.md) · [License](LICENSE) · [Tests](https://github.com/contratacionmalaga/lerd-plugin-backup/actions)
+[Guía en español](DOCS.md) · [Catalog branch tests](https://github.com/contratacionmalaga/lerd-plugin-backup/actions?query=branch%3Acatalog)
 
-![Lerd Backup dashboard](docs/panel.png)
+![Backup dashboard with sample sites and the incremental option enabled](docs/panel.png)
 
-## Install
+## Install the catalog edition
 
-Requires Lerd 2.x, Python 3.11+ with PyYAML, GnuPG and Podman on the host. Install **Restic 0.17+** for incremental backups. On Windows, install dependencies inside the WSL distribution running Lerd. On macOS, ensure the Python interpreter on the dashboard's PATH can import `yaml`. For example, check with `python3 -c "import yaml"`.
+This branch contains version **1.3.0** for catalog review. The default branch and the standalone 1.2.0 release have different storage and restore permissions. Both editions use the plugin name `backup`. Keep your existing installation, archives and private settings safe before switching. Finish active jobs and disable any existing schedule first.
 
-Open **Plugins → Install from a folder or git** and enter this repository's URL. Or run:
+Use Lerd 2.0 or later with the dashboard API running, Python 3.11+ and GnuPG on Linux or macOS. On Windows, install dependencies inside the WSL distribution running Lerd. Restic 0.17+ is optional for incremental backups. Lerd handles its own database services.
+
+To try this edition before catalog approval, download the [catalog branch](https://github.com/contratacionmalaga/lerd-plugin-backup/tree/catalog), extract it and choose **Plugins → Install from a folder or git** in Lerd. Select the folder containing `plugin.yaml`. Reload the dashboard and open **Backup**. To install from a checkout instead, run these commands.
 
 ```sh
-lerd plugin install https://github.com/contratacionmalaga/lerd-plugin-backup.git
+git clone --branch catalog --single-branch https://github.com/contratacionmalaga/lerd-plugin-backup.git
+lerd plugin install ./lerd-plugin-backup
 lerd plugin list
 ```
 
-Reload the dashboard and open **Backup**. This is a standalone community plugin. Installations from a Git URL are independent of the official catalog. Lerd copies the source into its plugins directory and will not replace an existing plugin. If upgrading a custom installation, retain a copy of the previous plugin and its private settings first. Stop active jobs before switching versions.
+## What it adds to Lerd
 
-## First backup
+- One dashboard page in English and Spanish with local assets. The language selector overrides the dashboard language. Some diagnostics and CLI messages are in Spanish.
+- Five commands, `backup:plan`, `backup:project`, `backup:all`, `backup:verify` and `backup:restore`.
+- Six loopback-only plugin endpoints. GET `state` and `status` show settings, sites, recent files and job progress. POST `plan`, `browse`, `run` and `settings` preview a selection, browse plugin storage, start a job and save preferences.
+- An optional Lerd schedule named `automatic`. It checks every 15 minutes while Lerd runs. It is off by default and requires both Lerd approval and a saved interval with explicit password storage consent.
+- No hooks, MCP tools, scripts injected into sites, notifications, services, container images or framework definitions.
 
-1. Check the detected sites, services and database names. Review missing databases before proceeding. Pause writes for a consistent result across files and separate SQL transactions.
-2. Select a destination outside the projects. The dashboard defaults to `~/Backups`. Full backups use GnuPG symmetric encryption with AES-256. Keep a strong, unique passphrase somewhere separate.
-3. **Verify and restore** reads the complete archive. Select a new restore directory. By default SQL dumps, settings and optional volumes are extracted under `.lerd-backup/<site>`. Linking sites, provisioning users and starting workers remain separate steps.
-4. Only import SQL from trusted sources on a compatible local service. SQL runs with elevated database privileges. Existing databases and external data folders are refused. A failed operation can leave new databases or directories partially populated. Check them before retrying.
+## What it reads
+
+- The local Lerd API supplies sites, services and database inventory. The plugin keeps selected site metadata including names, paths, domains, runtime versions and service names. It discards unrelated response fields. It does not open Lerd's internal registry, global configuration or container volumes.
+- A backup reads the selected site trees, including uncommitted and ignored files, Git metadata, dependencies, uploads, project settings and `.env*` files. These can contain secrets. It parses database names, hosts, ports and connection types in `.env` and `.env.lerd_override` to discover local connections, including secondary databases. The override takes precedence. It does not execute those files or expand variables. Project symlink targets are recorded without following them.
+- SQLite files with a recognized header and a `.db`, `.sqlite` or `.sqlite3` suffix use SQLite's online backup API and a consistency check. SQL export uses the Lerd-provided executable and `db:export` with an explicit service, database and private output path. MySQL, MariaDB and PostgreSQL support depends on what the installed Lerd service can export. Only services reported active are eligible. On older versions, custom services may have no database listing. The preview flags them for checking at export time and cannot enumerate their test databases. Failed or empty exports abort the job.
+- The plugin reads its own state, preferences, backup files and local Restic repository. A CLI key file must be private and inside the plugin's `keys/` folder. GnuPG uses a separate home. Use a dedicated backup passphrase.
+
+## What it changes
+
+The dashboard displays the full paths. All plugin output stays under `LERD_PLUGIN_DATA`, the private directory Lerd assigns to Backup. The plugin requires this variable. It rejects paths outside the designated subdirectories, parent traversal and symlinks in destination paths.
+
+| Location under plugin data | Contents |
+| --- | --- |
+| `copies/` | Encrypted `.tar.gz.gpg` archives or incremental `.lerd-snapshot` markers beside a local `lerd-restic/` repository. Names and marker metadata are visible. |
+| `restores/` | A new directory per restore, containing decrypted project files and `.lerd-backup/<site>/` metadata and SQL dumps. Existing targets are refused. |
+| `catalog-preferences.json` | Destination, scope, format, interval and last scheduled start. With separate consent, a scheduled backup passphrase is stored **in plaintext**, mode 0600. Saving with scheduling disabled removes it from these preferences. |
+| Other private files | Job status, locks, GnuPG state and temporary staging files including plaintext SQL and SQLite snapshots. Interrupted jobs may leave temporary data. |
+
+The plugin does not change Lerd configuration, create databases, execute restored SQL, install volumes or link sites. Original projects stay in place. SQLite may maintain its usual shared-memory sidecar inside a selected project during a read. Absolute symlinks and links containing parent references are skipped during recovery. Review recorded links in `.lerd-backup/links.json` before recreating any you need.
+
+## Network and credentials
+
+The page uses Lerd's dashboard bridge. The backend sends GET requests to `/api/sites`, `/api/services` and `/api/databases` on Lerd's loopback address. Only those local requests use the supplied `X-Lerd-Plugin-Token` header. The client bypasses proxy settings and refuses redirects. The token is not logged, saved, passed to GnuPG, Restic or the export command, or included in backups. Lerd handles connections to its own local SQL services. The plugin sends no data to outside recipients and uses no analytics, remote storage, third-party assets or runtime downloads.
+
+## Back up and move a project
+
+1. Open **Create backup**. Check the detected sites and databases, especially custom framework connections. Stop project writes if you need consistency between files and databases. Resolve missing databases or explicitly accept the listed omissions for a manual backup.
+2. Choose a subfolder under `copies/` and a strong passphrase of at least 12 characters. Full backups use GnuPG AES-256. Incremental snapshots share the repository passphrase and reuse matching blocks.
+3. Choose **Verify and restore**. Verification reads the entire backup and checks its structure and integrity. It cannot guarantee that an application starts or a SQL dump will import successfully.
+4. To change computers, copy the encrypted archive yourself to the destination plugin's `copies/` folder. For Restic, transfer the markers and their complete `lerd-restic/` directory together. Keep the password separate. Use only trusted backups.
+5. Verify the copy on the destination, select a site or all sites and choose a new folder under `restores/`. Move recovered projects into your workspace yourself. Review configuration and dumps, then use Lerd to link the sites and import trusted SQL into the intended databases. SQLite files are already in the project.
+
+The reader accepts formats 1 and 2, including standalone archives. Legacy external data remains staged as files. The catalog edition has separate job state and schedule preferences.
+
+## Command examples
 
 ```sh
 lerd backup:plan
-lerd backup:project demo --out ~/Backups
-lerd backup:all --testing --out ~/Backups
-lerd backup:verify ~/Backups/example.tar.gz.gpg
-lerd backup:restore ~/Backups/example.tar.gz.gpg --site demo --to ~/restored
+lerd backup:project shop --out work
+lerd backup:all --incremental
+lerd backup:verify work/shop-EXAMPLE.tar.gz.gpg
+lerd backup:restore work/shop-EXAMPLE.tar.gz.gpg --site shop --to recovered
 ```
 
-Replace the example paths with your actual backup. Add `--import-db` to create and import SQL databases. Use `--service NAME` only with a destination of the same engine and authentication mode. `--activate-data` installs supported external data into absent paths. `--allow-missing` explicitly accepts missing SQL databases for this backup. `--key-file` takes a private single-line passphrase file outside projects. Legacy 1.x MariaDB archives remain readable.
-
-## Storage and automation
-
-**Full** creates one portable `.tar.gz.gpg`. **Incremental** streams an uncompressed tar through [Restic](https://restic.readthedocs.io/en/stable/040_backup.html). Every run reads the files and dumps SQL again. Restic deduplicates stored blocks across snapshots. Each small `.lerd-snapshot` marker points to a version inside the adjacent encrypted `lerd-restic/` repository. Transfer both together. Use the same passphrase for that repository. Losing the repository makes the markers unusable.
-
-```sh
-lerd backup:all --incremental --out ~/Backups
-lerd backup:verify ~/Backups/example.lerd-snapshot
-lerd backup:restore ~/Backups/example.lerd-snapshot --to ~/recovered
-```
-
-Use **Storage and schedule** to set the default folder, format and frequency. Select an existing folder for unattended jobs. Scheduling defaults to **off**. To enable it, allow scheduled runs in Lerd and explicitly consent to storing a dedicated passphrase **in plaintext** in the plugin's private `preferences.json` (mode 0600). Processes running as your account can read it. Disable scheduling and save to remove the stored password from preferences. Keep a separate recovery copy of the passphrase.
-
-While Lerd is running, its scheduler checks every 15 minutes. Intervals are measured from configuration or the last launch. Jobs do not silently skip missing databases. The dashboard reports the latest operation. No automatic deletion or retention policy is applied. Plan for free space in the destination and in the plugin data directory for plaintext temporary SQL and external snapshots.
-
-## Database discovery
-
-The inventory reads the local Lerd site registry and simple assignments from `.env` and `.env.lerd_override`. It accepts `DB_DATABASE`, named `DB_*_DATABASE` connections and matching hosts. Supported hosts are `lerd-<service>` or a local port published by exactly one Lerd Podman service. Check the inventory when using interpolated variables, connection URLs, secret managers, custom frameworks or databases outside the project. Set explicit mappings for those cases.
-
-| Engine | Local service requirements |
-| --- | --- |
-| MariaDB | `mariadb` and `mariadb-dump`. Local root socket by default. Choose container authentication for password-based images. |
-| MySQL | `mysql` and `mysqldump`, root password from the container environment. |
-| PostgreSQL | `psql`, `pg_dump` and the container's PostgreSQL account. Logical dumps omit ownership and grants. Provision required roles, locales and extensions separately. |
-| SQLite | Local .sqlite, .sqlite3 and .db files are read with the SQLite backup API. |
-
-The default data folder is `~/.local/share/lerd/plugin-data/backup` under the standard XDG layout. An optional `config.json` overrides the **entire** SQL list of a site. An empty list means no SQL databases. Use the service name without the `lerd-` prefix.
-
-```json
-{
-  "sites": {
-    "demo": {
-      "databases": [
-        {"service":"mariadb","engine":"mariadb","database":"demo","auth":"container"},
-        {"service":"postgres","engine":"postgres","database":"analytics"}
-      ]
-    }
-  }
-}
-```
-
-For custom service names, specify `engine`. Use `auth: "socket"` for passwordless local root sockets or `"container"` to use the container environment. Only standard local images with the required clients and permissions are supported. External servers, raw database volumes, remote object storage and Redis data are outside the SQL adapters.
-
-## What travels with a project
-
-Local code, uncommitted changes, local Git metadata, installed dependencies, uploads, environment files, project settings, registry metadata, detected service definitions and domain overrides may contain **secrets**. Protect both the archive and the decrypted restore destination. External symlinks are recorded and skipped. Container images, externally managed Git directories, TLS authorities and external secret stores must be provisioned separately.
-
-Optional legacy profiles handle a site named `openship` with local PGlite under `~/.openship`, and `rustrak` with a rootless Linux Podman volume. Close OpenShip first. Rustrak activation assumes container UID/GID 65532 and Linux user namespaces. Set `"extra": null` for the site to disable this behavior. Generic sites do not require these profiles. Platform support covers Linux and Windows via WSL, with macOS support for the portable paths. Native Windows and macOS-specific Podman volume layouts are not included.
-
-## Development
-
-Run `python3 -m unittest discover -s tests -v`. The Restic test requires the optional binary. SQL integration tests require a pre-pulled image and explicit `TEST_ENGINE` and `TEST_IMAGE` variables. They use an isolated ephemeral Podman container without network access. The GitHub Actions matrix covers Linux, macOS, MariaDB, MySQL and PostgreSQL. See [the workflow](.github/workflows/test.yml) for exact versions and current results.
-
-Released under the [MIT license](LICENSE).
+Replace the example filename with the name printed after creation. Relative backup paths start under `copies/` and restore paths under `restores/`. Interactive commands prompt for the passphrase. Use `--key-file` only with a private file under `keys/`. To run the test suite with generated projects and a local Lerd API and export test double, use `python3 -B -m unittest discover -s tests -v`.

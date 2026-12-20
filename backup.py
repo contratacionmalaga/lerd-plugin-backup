@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Copias locales para Lerd en Linux y WSL."""
+"""Copias locales para Lerd en Linux, WSL y macOS."""
 import argparse
 import contextlib
 import datetime
-import fcntl
 import getpass
 import gzip
 import io
@@ -20,205 +19,136 @@ import tarfile
 import tempfile
 import uuid
 
-import yaml
 import snapshots
+from boundaries import (DATA, COPIES, RESTORES, check, ident, dbname, private,
+                        confined, prepare, request, child_env)
 
-from engines import Server, dbname, engine_for
-
-HOME = Path.home()
-LERD = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share")) / "lerd"
-CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "lerd"
-DATA = Path(os.environ.get("LERD_PLUGIN_DATA", LERD / "plugin-data/backup"))
 META = ".lerd-backup"
-OPEN = HOME / ".openship"
-RUST = LERD / "data/rustrak"
-
-
-def check(ok, msg):
-    if not ok:
-        raise ValueError(msg)
-
-
-def ident(name):
-    check(isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", name),
-          f"Nombre no válido: {name!r}")
-    return name
 
 
 def registered():
-    source = LERD / "sites.yaml"
-    if not source.exists():
-        return []
-    return (yaml.safe_load(source.read_text()) or {}).get("sites") or []
+    fields = ("name", "path", "domain", "domains", "php_version", "node_version",
+              "framework", "tls", "services", "db_database", "has_database", "databases")
+    return [{k: site[k] for k in fields if k in site} for site in request("sites")]
 
 
-def profile(name, config):
-    if "extra" in config:
-        value = config["extra"]
-        check(value is None or value == name and name in ("openship", "rustrak"), "Invalid extra profile")
-        return value
-    if name == "openship" and (OPEN / "data/PG_VERSION").is_file():
-        return name
-    if name == "rustrak" and RUST.is_dir():
-        return name
-    return None
+def services():
+    engines = {}
+    for item in request("databases"):
+        name = ident(item["service"])
+        if item.get("dump_format") not in (None, "", "sql"):
+            continue
+        engines[name] = dict(port=item.get("port"), active=item.get("status") in ("running", "active"),
+                             names={d["name"] for d in item.get("databases") or []})
+    # Older Lerd versions can expose a custom MariaDB service only under /services.
+    for item in request("services"):
+        name = item["name"]
+        if not re.fullmatch(r"(?:mysql|mariadb|postgres|pgsql)(?:-[A-Za-z0-9_.-]+)?", name):
+            continue
+        port = item.get("published_port") or item.get("port")
+        engine = engines.setdefault(name, dict(names=None, port=port))
+        engine.update(active=item.get("status") in ("active", "running"), port=port or engine["port"])
+    return engines
 
 
-def settings():
-    file = DATA / "config.json"
-    return json.loads(file.read_text()) if file.exists() else {}
-
-
-def run(args, **kw):
-    return sp.run(args, check=True, **kw)
-
-
-def from_port(port):
-    check(port.isdigit(), "Puerto de base no válido")
-    lines = run(["podman", "ps", "--format", "{{.Names}} {{.Ports}}"],
-                stdout=sp.PIPE, text=True).stdout.splitlines()
-    found = {line.split()[0][5:] for line in lines if line.startswith("lerd-")
-             and re.search(r":" + port + r"->(?:3306|5432)/tcp\b", line)}
-    check(len(found) == 1, f"No se identifica el servicio local del puerto {port}. Revisa config.json.")
-    return found.pop()
-
-
-def databases(root, site, config):
-    if "databases" in config:
-        return {(ident(x["service"]), dbname(x["database"])) for x in config["databases"]}
+def databases(root, site, engines):
     env = {}
     for filename in (".env", ".env.lerd_override"):
         path = root / filename
+        check(not path.is_symlink(), "No se admiten enlaces simbólicos.")
         if not path.is_file():
             continue
-        check(not path.is_symlink(), f"{path} es un enlace. Define las bases en config.json.")
         for line in path.read_text().splitlines():
             k, _, value = line.partition("=")
             k = k.strip().removeprefix("export ").strip()
             if re.fullmatch(r"DB_(?:[A-Z0-9_]+_)?(?:HOST|PORT|DATABASE|CONNECTION|URL)", k):
                 env[k] = value.strip().split(" #")[0].strip().strip("\"'")
-    dbs = set()
-    for item in site.get("databases") or []:
-        dbs.add((ident(item["service"]), dbname(item["database"])))
+    dbs = {(ident(x["service"]), dbname(x["database"])) for x in site.get("databases") or []}
     sqlite = env.get("DB_CONNECTION") == "sqlite"
     if sqlite:
-        path = Path(env.get("DB_DATABASE") or "database/database.sqlite")
-        path = (root / path).resolve()
-        check(path.is_relative_to(root) and path.is_file() and path.suffix in (".sqlite", ".sqlite3", ".db"), f"SQLite externa o ausente: {path}")
+        path = root / (env.get("DB_DATABASE") or "database/database.sqlite")
+        check(path.is_relative_to(root) and ".." not in path.parts, "SQLite outside project")
+        part = root
+        for name in path.relative_to(root).parts:
+            part /= name
+            check(not part.is_symlink(), "SQLite symlink")
+        check(path.is_file() and path.suffix in (".sqlite", ".sqlite3", ".db"), "SQLite missing")
     for key, name in env.items():
         if not key.endswith("_DATABASE") or not name or (sqlite and key == "DB_DATABASE"):
             continue
+        if any(db == name for _, db in dbs) and key == "DB_DATABASE":
+            continue
         prefix = key[:-8]
-        host = env.get(prefix + "HOST") or env.get("DB_HOST")
+        host = env.get(prefix + "HOST") or env.get("DB_HOST") or ""
         if host in ("127.0.0.1", "localhost", "::1"):
             default = "5432" if env.get("DB_CONNECTION") in ("postgres", "pgsql", "postgresql") else "3306"
-            service = from_port(env.get(prefix + "PORT") or env.get("DB_PORT") or default)
+            port = env.get(prefix + "PORT") or env.get("DB_PORT") or default
+            found = [svc for svc, e in engines.items() if str(e["port"]) == port and e["active"]]
+            check(port.isdigit() and len(found) == 1, "Cannot identify a unique local database service")
+            service = found[0]
         else:
-            check(host and host.startswith("lerd-"), f"{key}: host desconocido o externo. Revisa config.json.")
+            check(host.startswith("lerd-"), f"{key}: host desconocido o externo.")
             service = host[5:]
         dbs.add((ident(service), dbname(name)))
-    check(sqlite or dbs or not (env.get("DB_CONNECTION") or env.get("DB_URL") or site.get("db_database")
-                      or site.get("framework") == "laravel"),
-          f"{root.name}: falta identificar la base. Revisa config.json.")
+    check(sqlite or dbs or not (env.get("DB_CONNECTION") or env.get("DB_URL")
+                                or site.get("db_database") or site.get("has_database")),
+          f"{root.name}: falta identificar la base.")
     return dbs
 
 
 def inventory(selected=None, testing=False):
     sites = registered()
-    cfg = settings().get("sites", {})
+    engines = services()
     plans = {}
-    catalogs = {}
     for site in sites:
         name = ident(site["name"])
         if selected and name != selected:
             continue
-        root = Path(site["path"]).resolve(strict=True)
-        check(root.is_dir() and root != Path("/") and not DATA.resolve().is_relative_to(root),
-              f"Ruta incompatible: {root}")
-        check(root != HOME and name not in ("manifest.json", "links.json") and name not in plans,
-              "Reserved or duplicate site name or unsafe project path")
-        config = cfg.get(name, {})
-        dbs = databases(root, site, config)
-        overrides = {(x["service"], x["database"]): x for x in config.get("databases", [])}
-        sql = []
-        missing = []
+        root = Path(site["path"])
+        check(root.is_absolute() and not root.is_symlink(), "Invalid site path")
+        root = root.resolve(strict=True)
+        check(root.is_dir() and root not in (Path("/"), Path.home()) and
+              not DATA.is_relative_to(root) and not root.is_relative_to(DATA), "Invalid site path")
+        check(name not in ("manifest.json", "links.json") and name not in plans, "Reserved site name")
+        site["path"] = str(root)
+        sql, missing, unlisted = [], [], []
+        dbs = databases(root, site, engines)
         for service, db in sorted(dbs):
-            options = overrides.get((service, db), {})
-            engine = engine_for(service, options.get("engine"))
-            auth = options.get("auth")
-            key = (service, engine, auth)
-            if key not in catalogs:
-                catalogs[key] = Server(service, engine, auth).catalog()
-            catalog = catalogs[key]
-            if db not in catalog:
+            engine = engines.get(service)
+            if not engine or not engine["active"]:
                 missing.append(f"{service}/{db}")
                 continue
-            names = [db]
-            if testing and not db.endswith("_testing") and db + "_testing" in catalog and (service, db + "_testing") not in dbs:
-                names.append(db + "_testing")
-            for db in names:
-                charset, collation = catalog[db]
-                sql.append(dict(service=service, database=dbname(db), charset=charset,
-                                collation=collation, engine=engine, auth=auth))
-        extra = profile(name, config)
-        plans[name] = dict(site=site, sql=sql, extra=extra, missing=missing)
+            catalog = engine["names"]
+            if catalog is None:
+                unlisted.append(f"{service}/{db}")
+                check(not testing, "Lerd cannot list test databases for " + service)
+            elif db not in catalog:
+                missing.append(f"{service}/{db}")
+                continue
+            sql.append(dict(service=service, database=db))
+            if (testing and not db.endswith("_testing") and db + "_testing" in catalog
+                    and (service, db + "_testing") not in dbs):
+                sql.append(dict(service=service, database=dbname(db + "_testing")))
+        plans[name] = dict(site=site, sql=sql, extra=None, missing=missing, unlisted=unlisted)
         print(name, "·", root, flush=True)
         for absent in missing:
-            print("  AVISO: base declarada inexistente:", absent)
+            print("  AVISO: base no disponible:", absent)
         for item in sql:
             print("  SQL", item["service"], "/", item["database"])
-        if extra:
-            print("  Datos adicionales:", OPEN if extra == "openship" else RUST)
-        elif not sql:
-            print("  Solo archivos locales, incluida SQLite si existe.")
+        if unlisted:
+            print("  Lerd will check these databases during export:", ", ".join(unlisted))
     check(plans, "No hay sitios para la selección indicada.")
     return plans
 
 
 def snapshot_sqlite(source, target):
+    for suffix in ("-wal", "-shm", "-journal"):
+        check(not Path(str(source) + suffix).is_symlink(), "Invalid SQLite sidecar")
     with contextlib.closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src:
         with contextlib.closing(sqlite3.connect(target)) as dst:
             src.backup(dst, pages=2048)
             check(dst.execute("PRAGMA quick_check").fetchone() == ("ok",), f"SQLite dañada: {source}")
     shutil.copymode(source, target)
-
-
-def rust_copy(source, target, activate=False):
-    # Se ejecuta en el espacio de usuarios de Podman. Rustrak utiliza UID 65532.
-    def copier(a, b):
-        a, b = Path(a), Path(b)
-        check(a.is_file() and not a.is_symlink(), f"Tipo de archivo inesperado: {a}")
-        if a.suffix in (".sqlite", ".db") and not activate:
-            snapshot_sqlite(a, b)
-        else:
-            shutil.copy2(a, b)
-
-    def ignore(_, files):
-        return [n for n in files if n.endswith(("-wal", "-shm", "-journal"))]
-
-    check(not source.is_symlink() and not any(p.is_symlink() for p in source.rglob("*")), "Volumen enlazado")
-    check((source / "rustrak.db").is_file(), "No se encuentra el volumen SQLite de Rustrak")
-    shutil.copytree(source, target, copy_function=copier, ignore=ignore)
-    if activate:
-        for path in [*target.rglob("*"), target]:
-            os.chown(path, 65532, 65532, follow_symlinks=False)
-
-
-@contextlib.contextmanager
-def openship_lock():
-    check((OPEN / "data/PG_VERSION").is_file(), "No se encuentra la base de OpenShip.")
-    guard = OPEN / "data.lock.guard"
-    check(guard.is_file(), "No se encuentra el bloqueo de esta versión de OpenShip.")
-    with guard.open("rb") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError("Cierra OpenShip antes de copiar su base embebida.") from None
-        marker = OPEN / "data.lock"
-        if marker.exists():
-            check(json.loads(marker.read_text()).get("kernelLock") is True,
-                  "OpenShip tiene un bloqueo antiguo. Ciérralo antes de copiar.")
-        yield
 
 
 def add_bytes(tar, name, obj):
@@ -229,7 +159,7 @@ def add_bytes(tar, name, obj):
     tar.addfile(member, io.BytesIO(data))
 
 
-def tree(tar, root, arc, work, links, *, openship=False):
+def tree(tar, root, arc, work, links):
     def visit(path, key):
         st = path.lstat()
         if stat.S_ISLNK(st.st_mode):
@@ -237,12 +167,9 @@ def tree(tar, root, arc, work, links, *, openship=False):
         elif stat.S_ISDIR(st.st_mode):
             tar.add(path, key, recursive=False)
             for child in sorted(path.iterdir()):
-                if openship and child.parent == root and child.name in (
-                        "data.lock", "data.lock.guard", "cache", "logs", "ports.json"):
-                    continue
                 if child.name.endswith(("-shm", "-wal", "-journal")):
                     base = child.with_name(child.name.rsplit("-", 1)[0])
-                    if base.suffix in (".db", ".sqlite", ".sqlite3") and base.is_file() and not base.is_symlink():
+                    if base.suffix in (".db", ".sqlite", ".sqlite3") and not base.is_symlink() and base.is_file():
                         with base.open("rb") as f:
                             if f.read(16) == b"SQLite format 3\x00":
                                 continue
@@ -269,14 +196,20 @@ def dump_path(name, item):
     return f"{META}/{ident(name)}/sql/{ident(item['service'])}/{dbname(item['database'])}.sql"
 
 
-def dump(tar, name, item, work):
-    path = work / "dump.sql"
-    print("Exportando", item["database"], flush=True)
-    with path.open("xb") as f:
-        Server(item["service"], item["engine"], item["auth"]).dump(item["database"], f)
-    check(path.stat().st_size, "Volcado SQL vacío")
-    tar.add(path, dump_path(name, item))
-    path.unlink()
+def export_sql(plans, work):
+    for name, plan in plans.items():
+        for item in plan["sql"]:
+            target = work / dump_path(name, item)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            print("Exportando", item["database"], flush=True)
+            binary = Path(os.environ["LERD_BIN"])
+            check(binary.is_absolute(), "Invalid LERD_BIN")
+            sp.run([str(binary), "db:export", "--service", item["service"], "--database",
+                    item["database"], "--output", str(target)], check=True, cwd=work,
+                   stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
+                   env=dict(child_env(), LERD_OFFLINE="1"))
+            check(not target.is_symlink() and target.is_file() and target.stat().st_size,
+                  "Volcado SQL vacío")
 
 
 def write_archive(stream, plans, work, raw=False):
@@ -284,37 +217,20 @@ def write_archive(stream, plans, work, raw=False):
     with wrapper as compressed, \
             tarfile.open(fileobj=compressed, mode="w|", bufsize=256*1024) as tar:
         tar.dereference = True  # Los enlaces simbólicos se registran aparte.
-        version = 2 if any(i["engine"] != "mariadb" or i["auth"] == "container"
-                           for plan in plans.values() for i in plan["sql"]) else 1
-        add_bytes(tar, "manifest.json", dict(format=version, projects=plans))
+        add_bytes(tar, "manifest.json", dict(format=2, projects=plans))
         links = {}
         for name, plan in plans.items():
             dest = f"{META}/{name}"
             site = plan["site"]
-            root = Path(site["path"]).resolve()
+            root = Path(site["path"])
+            check(root.resolve(strict=True) == root, "Site path changed")
             print("Guardando", name, flush=True)
             tree(tar, root, name, work, links)
             add_bytes(tar, dest + "/site.json", site)
             add_bytes(tar, dest + "/inventory.json", plan)
-            for domain in site.get("domains", []):
-                for suffix in (".conf", ".location.conf"):
-                    path = LERD / "nginx/custom.d" / (ident(domain) + suffix)
-                    if path.is_file():
-                        tar.add(path, dest + "/nginx/" + path.name)
-            services = set(site.get("wired_services") or []) | {x["service"] for x in plan["sql"]}
-            if plan["extra"] == "rustrak":
-                services.add("rustrak")
-                run(["podman", "unshare", sys.executable, str(Path(__file__).resolve()),
-                     "_rust", str(RUST), str(work / "rustrak")])
-                tree(tar, work / "rustrak", dest + "/rustrak", work, links)
-            if plan["extra"] == "openship":
-                tree(tar, work / "openship", dest + "/openship", work, links, openship=True)
-            for service in sorted(services):
-                path = CONFIG / "services" / (ident(service) + ".yaml")
-                if path.is_file():
-                    tar.add(path, dest + "/services/" + path.name)
             for item in plan["sql"]:
-                dump(tar, name, item, work)
+                relative = dump_path(name, item)
+                tar.add(work / relative, relative, recursive=False)
         add_bytes(tar, "links.json", links)
 
 
@@ -322,7 +238,7 @@ def secret(args, new):
     if getattr(args, "passphrase", None) is not None:
         key = args.passphrase.encode()
     elif args.key_file:
-        path = args.key_file.resolve(strict=True)
+        path = confined(args.key_file, DATA / "keys")
         check(path.is_file() and not path.stat().st_mode & 0o077,
               "La clave debe ser un archivo privado en Linux (chmod 600).")
         key = path.read_bytes().rstrip(b"\r\n")
@@ -341,9 +257,10 @@ def cipher(key, source=None, output=None):
     r, w = os.pipe()
     with os.fdopen(w, "wb") as fd:
         fd.write(key + b"\n")
-    home = DATA / "gpg"
+    home = private("gpg")
     home.mkdir(mode=0o700, exist_ok=True)
-    args = ["gpg", "--homedir", str(home), "--no-options", "--batch", "--no-tty", "--no-symkey-cache",
+    check(not any(p.is_symlink() for p in home.rglob("*")), "Invalid GnuPG directory")
+    args = ["gpg", "--no-autostart", "--homedir", str(home), "--no-options", "--batch", "--no-tty", "--no-symkey-cache",
             "--pinentry-mode", "loopback", "--passphrase-fd", str(r), "--output", "-"]
     if source is None:
         args += ["--cipher-algo", "AES256", "--s2k-count", "65011712", "--compress-algo",
@@ -351,7 +268,7 @@ def cipher(key, source=None, output=None):
     else:
         args += ["--decrypt"]
     with os.fdopen(r, "rb"):
-        proc = sp.Popen(args, pass_fds=(r,), stdin=source or sp.PIPE, stdout=output or sp.PIPE)
+        proc = sp.Popen(args, env=child_env(), pass_fds=(r,), stdin=source or sp.PIPE, stdout=output or sp.PIPE)
     stream = proc.stdin if source is None else proc.stdout
     try:
         yield stream
@@ -370,24 +287,15 @@ def cipher(key, source=None, output=None):
 def create(args, plans):
     check(args.allow_missing or not any(p["missing"] for p in plans.values()),
           "Faltan bases declaradas. Revisa el plan o indica --allow-missing para omitir las ausentes.")
-    folder = (args.out or DATA / "copies").resolve()
-    for plan in plans.values():
-        root = Path(plan["site"]["path"]).resolve()
-        check(not folder.is_relative_to(root) and not folder.is_relative_to(OPEN) and not folder.is_relative_to(RUST),
-              "Guarda las copias fuera de los proyectos y de sus volúmenes.")
-        if args.key_file:
-            check(not args.key_file.resolve().is_relative_to(root), "Guarda la clave fuera del proyecto.")
+    folder = confined(args.out or COPIES, COPIES)
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    label = args.site or "all"
+    label = ident(args.site or "all")
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     dest = folder / f"{label}-{stamp}-{uuid.uuid4().hex[:6]}.tar.gz.gpg"
     key = secret(args, True)
     with tempfile.TemporaryDirectory(dir=DATA) as workname:
         work = Path(workname)
-        if plans.get("openship", {}).get("extra") == "openship":
-            with openship_lock():
-                shutil.copytree(OPEN, work / "openship", symlinks=True,
-                                ignore=shutil.ignore_patterns("data.lock", "data.lock.guard", "ports.json"))
+        export_sql(plans, work)
         if getattr(args, "incremental", False):
             return snapshots.create(dest, plans, work, key)
         part = folder / (dest.name + ".part")
@@ -426,26 +334,20 @@ def selected_path(s, selected):
 
 
 def restore_links(links, plans, stage):
+    # Only recreate relative links that stay inside this project lexically.
+    # Never resolve a path supplied by the archive against the host filesystem.
     for key, value in links.items():
         if not selected_path(key, plans):
             continue
         parts = valid_path(key)
         check(len(parts) > 1 and isinstance(value, str), "Enlace no válido")
-        path = stage / key
-        base = stage / parts[0]
-        if parts[0] == META:
-            base = stage / META / parts[1]
-        if os.path.isabs(value) and parts[0] != META:
-            old = Path(plans[parts[0]]["site"]["path"])
-            if Path(value).is_relative_to(old):
-                value = os.path.relpath(base / Path(value).relative_to(old), path.parent)
-            elif parts[1:] == ("public", "storage") and value.endswith("/storage/app/public"):
-                value = "../storage/app/public"
-        if not (path.parent / value).resolve().is_relative_to(base):
-            print("Enlace externo omitido:", key)
+        if parts[0] == META or not value or os.path.isabs(value) or ".." in PurePosixPath(value).parts:
             continue
-        check(path.parent.resolve().is_relative_to(base) and not path.parent.is_symlink(),
-              "Ruta de enlace no válida")
+        path = stage / key
+        parent = stage
+        for part in parts[:-1]:
+            parent /= part
+            check(not parent.is_symlink() and parent.is_dir(), "Ruta de enlace no válida")
         path.symlink_to(value)
 
 
@@ -495,50 +397,13 @@ def extract(stream, stage, site, raw=False):
         return plans, links, directories
 
 
-def activate(target, plans, args):
-    extras = []
-    imports = {}
-    if args.import_db:
-        for name, plan in plans.items():
-            for item in plan["sql"]:
-                service = ident(args.service or item["service"])
-                db = dbname(item["database"])
-                engine = item.get("engine", "mariadb")  # Legacy 1.x archives
-                origin = (item["service"], engine)
-                if (service, db) in imports:
-                    previous = imports[service, db][1]
-                    check(origin == (previous["service"], previous.get("engine", "mariadb")),
-                          "Multiple source databases would share one destination")
-                    continue
-                server = Server(service, engine, item.get("auth"))
-                check(db not in server.catalog(), f"{service}/{db} ya existe. Se conserva sin modificar.")
-                imports[service, db] = (server, item, target / dump_path(name, item))
-    if args.activate_data:
-        for name, plan in plans.items():
-            kind = plan["extra"]
-            if not kind:
-                continue
-            check(kind in ("openship", "rustrak") and kind == name, "Datos externos no reconocidos")
-            dest = OPEN if kind == "openship" else RUST
-            check(not os.path.lexists(dest), f"{dest} ya existe. Se conserva sin modificar.")
-            extras.append((kind, target / META / name / kind, dest))
-    for (service, db), (server, item, path) in imports.items():
-        print("Importando en", service, db, flush=True)
-        server.restore(item, path)
-    for kind, src, dest in extras:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if kind == "rustrak":
-            run(["podman", "unshare", sys.executable, str(Path(__file__).resolve()),
-                 "_activate", str(src), str(dest)])
-        else:
-            shutil.copytree(src, dest, symlinks=True)
-        print("Datos instalados:", dest)
-
-
 def read_copy(args):
+    args.file = confined(args.file, COPIES)
+    check(args.file.is_file() and args.file.suffix in (".gpg", snapshots.SUFFIX), "Invalid backup")
     target = None
     if args.action == "restore":
-        target = args.to.absolute()
+        target = confined(args.to, RESTORES)
+        check(target != RESTORES, "Choose a new folder")
         check(not os.path.lexists(target), f"El destino ya existe: {target}. Elige una carpeta nueva.")
         target.parent.mkdir(parents=True, exist_ok=True)
     key = secret(args, False)
@@ -560,21 +425,20 @@ def read_copy(args):
             print("Verificado:", name, "· SQL:", len(plan["sql"]), "· extra:", plan["extra"] or "-")
         if stage:
             restore_links(links, plans, stage)
-            (stage / META / "links.json").write_text(json.dumps(
-                {k: v for k, v in links.items() if selected_path(k, plans)}, indent=2))
+            with (stage / META / "links.json").open("x") as f:
+                json.dump(
+                    {k: v for k, v in links.items() if selected_path(k, plans)}, f, indent=2)
             for directory, mode in reversed(directories):
                 directory.chmod(mode)
             check(not os.path.lexists(target), "El destino apareció durante la restauración.")
             stage.rename(target)
             print("Archivos restaurados:", target, flush=True)
             print("Configuración y datos:", target / META, flush=True)
-            activate(target, plans, args)
     return plans
 
 
 def main(action):
-    os.umask(0o077)
-    DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+    prepare()
     p = argparse.ArgumentParser(prog="lerd backup:" + action)
     p.set_defaults(action=action, site=None)
     if action in ("plan", "project"):
@@ -584,41 +448,27 @@ def main(action):
         if action != "plan":
             p.add_argument("--allow-missing", action="store_true", help="Aceptar bases declaradas inexistentes")
             p.add_argument("--incremental", action="store_true", help="Restic: encrypted incremental snapshot")
-            p.add_argument("--out", type=Path, help="Carpeta de salida")
+            p.add_argument("--out", type=Path, help="Subcarpeta de copies/")
     else:
         p.add_argument("file", type=Path, help="Archivo .tar.gz.gpg o .lerd-snapshot")
         p.add_argument("--site", help="Seleccionar solo este proyecto")
         if action == "restore":
-            p.add_argument("--to", required=True, type=Path, help="Carpeta nueva en Linux")
-            p.add_argument("--import-db", action="store_true", help="Crear e importar bases SQL nuevas")
-            p.add_argument("--service", help="Servicio SQL de destino")
-            p.add_argument("--activate-data", action="store_true", help="Instalar volúmenes externos ausentes")
+            p.add_argument("--to", required=True, type=Path, help="Carpeta nueva en restores/")
     if action != "plan":
-        p.add_argument("--key-file", type=Path, help="Fichero privado con la contraseña")
+        p.add_argument("--key-file", type=Path, help="Fichero privado en keys/")
     args = p.parse_args()
-    if action == "restore" and args.service and not args.import_db:
-        p.error("--service requiere --import-db")
     if action in ("verify", "restore"):
         read_copy(args)
     else:
         plans = inventory(args.site, args.testing)
         if action != "plan":
             create(args, plans)
-        elif plans.get("openship", {}).get("extra") == "openship":
-            try:
-                with openship_lock():
-                    print("OpenShip: disponible para copia")
-            except ValueError as exc:
-                print("Aviso:", exc)
     return 0
 
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1] in ("_rust", "_activate"):
-            rust_copy(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[1] == "_activate")
-        else:
-            sys.exit(main(sys.argv.pop(1)))
+        sys.exit(main(sys.argv.pop(1)))
     except (ValueError, KeyError, OSError, tarfile.TarError, sqlite3.Error, sp.CalledProcessError,
-            EOFError, yaml.YAMLError, KeyboardInterrupt) as exc:
+            EOFError, KeyboardInterrupt) as exc:
         sys.exit(f"Error: {exc or 'operación interrumpida'}")

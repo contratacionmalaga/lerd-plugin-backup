@@ -8,6 +8,8 @@ import shutil
 import subprocess as sp
 import sys
 
+from boundaries import child_env, prepare
+
 SUFFIX = ".lerd-snapshot"
 STORE = "lerd-restic"
 
@@ -20,7 +22,9 @@ def process(folder, key, command):
     repo = folder / STORE
     if repo.is_symlink():
         raise ValueError("Select a real restic directory.")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("RESTIC_")}
+    if repo.exists() and any(p.is_symlink() for p in repo.rglob("*")):
+        raise ValueError("Restic repository contains symlinks.")
+    env = child_env()
     r, w = os.pipe()
     with os.fdopen(w, "wb") as fd:
         fd.write(key + b"\n")
@@ -75,6 +79,7 @@ def restore(marker, key):
 
 if __name__ == "__main__":
     import backup
+    prepare()
     work = Path(sys.argv[1])
     output = sys.stdout.buffer
     with contextlib.redirect_stdout(sys.stderr):

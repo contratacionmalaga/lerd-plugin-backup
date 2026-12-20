@@ -56,14 +56,6 @@ function controls() {
   $('refresh').disabled = sending;
   for (const field of $('options').querySelectorAll('input,button,select')) field.disabled = !!busy() || !verified;
   show('hint', !verified);
-  const items = (verified?.projects || []).filter(p=>!$('which').value || p.name === $('which').value);
-  const sql = items.some(p=>p.databases.length);
-  const extras = items.some(p=>p.extra);
-  if (!sql) $('sql').checked = false;
-  if (!extras) $('extras').checked = false;
-  show('sqlOption',sql); show('extrasOption',extras); show('serviceOption', $('sql').checked);
-  text('restoreNote', tr('Los datos se extraen a .lerd-backup. ') + ($('sql').checked || $('extras').checked ?
-    tr('Solo se activarán los destinos seleccionados que estén libres.') : tr('No se modificará ningún servicio.')));
 }
 async function plan() {
   const current = ++revision;
@@ -78,7 +70,7 @@ async function plan() {
     text('absentList',missing.join(', ')); show('absent', missing.length > 0);
     const n = data.projects.length;
     text('count',n === 1 ? tr('1 proyecto') : n + tr(' proyectos'));
-    show('warning',!!data.warning); text('warning',data.warning || '');
+    show('warning',!!data.warning); text('warning',data.warning ? tr('Lerd comprobará estas bases al exportar. Si falla, se cancelará la copia. ') + data.warning : '');
     planReady = true;
   } catch(e) {
     if (current !== revision) return;
@@ -89,8 +81,6 @@ async function plan() {
 }
 function resetVerification() {
   verified = null; show('verified',false); setOptions('which',[]);
-  $('sql').checked = $('extras').checked = false;
-  $('service').value = '';
   controls();
 }
 function renderJob(next) {
@@ -175,7 +165,7 @@ $('tabCreate').onclick=()=>tabs(false);
 $('tabRestore').onclick=()=>tabs(true);
 $('refresh').onclick=init;
 $('scope').onchange=$('testing').onchange=plan;
-$('missing').onchange=$('sql').onchange=$('extras').onchange=$('which').onchange=controls;
+$('missing').onchange=$('which').onchange=controls;
 $('file').oninput=resetVerification;
 $('useCopy').onclick=()=>selectFile(job.path);
 $('create').onsubmit=e=>{
@@ -194,8 +184,7 @@ $('beginRestore').onclick=()=>{
   if (!$('target').value.trim()) return error(tr('Escribe una carpeta de destino nueva.'));
   text('confirmText',tr('Se recuperará el contenido de ') + ($('which').value || tr('todos los proyectos')) + tr(' en'));
   text('confirmPath',$('target').value);
-  text('effects', ($('sql').checked ? tr('Se importará el SQL en ')+($('service').value || tr('los servicios originales'))+'. ' :
-    tr('No se importará SQL. ')) + ($('extras').checked?tr('Se instalarán los datos externos.'):tr('No se activarán volúmenes externos.')));
+  text('effects',tr('Los volcados SQL se guardarán en .lerd-backup para importarlos desde Lerd.'));
   $('confirm').showModal();
 };
 $('cancel').onclick=()=>$('confirm').close();
@@ -203,7 +192,6 @@ $('apply').onclick=()=>{
   $('confirm').close();
   if (!verified || verified.file !== $('file').value.trim()) return error(tr('Verifica el archivo seleccionado.'));
   run({action:'restore',confirmed:true,site:$('which').value,file:verified.file,to:$('target').value,
-    sql:$('sql').checked, extras:$('extras').checked,service:$('sql').checked?$('service').value.trim():'',
     password:$('unlock').value});
 };
 
@@ -215,7 +203,7 @@ async function browse(path) {
   directory=null; $('pick').disabled=true; $('up').disabled=true;
   $('location').value=path; text('pickError',''); text('entries',tr('Cargando…'));
   try {
-    const d = await api('browse',{path});
+    const d = await api('browse',{path,restore:pickerMode==='target'});
     if (token!==browseId) return;
     directory=d; $('location').value=d.path; $('up').disabled=!d.parent; $('pick').disabled=false;
     const entries=$('entries');entries.replaceChildren();
@@ -236,14 +224,12 @@ function picker(mode) {
   pickerMode=mode;
   text('pickerTitle',{storage:tr('Carpeta de almacenamiento'),file:tr('Seleccionar copia'),out:tr('Guardar copias en'),target:tr('Carpeta para la restauración')}[mode]);
   const places=$('places');
-  places.replaceChildren(button(tr('Inicio'),()=>browse(info.home)));
-  if(mode!=='target') {
-    places.append(button('Backups',()=>browse(info.default)),button(tr('Copias CLI'),()=>browse(info.cli)));
-    for(const drive of info.drives) places.append(button(drive.slice(-1).toUpperCase()+':',()=>browse(drive)));
-  }
+  const base=mode==='target'?info.home:info.cli;
+  places.replaceChildren(button(mode==='target'?'restores':'copies',()=>browse(base)));
+  if(mode!=='target' && info.default!==base) places.append(button(tr('Carpeta predeterminada'),()=>browse(info.default)));
   show('pick',mode!=='file');
   $('picker').showModal();
-  browse(mode==='file' && $('file').value.includes('/')?$('file').value.split('/').slice(0,-1).join('/'):info.home);
+  browse(mode==='file' && $('file').value.includes('/')?$('file').value.split('/').slice(0,-1).join('/'):base);
 }
 $('chooseFile').onclick=()=>picker('file');
 $('chooseOut').onclick=()=>picker('out');

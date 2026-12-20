@@ -9,7 +9,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y python3-yaml gnupg
+      - run: sudo apt-get update && sudo apt-get install -y gnupg
       - run: /usr/bin/python3 -m unittest discover -s tests -v
       - run: node --check ui/app.js && node --check ui/lerd.js && node --check ui/i18n.js
   macos:
@@ -21,24 +21,4 @@ jobs:
       - run: |
           command -v gpg || brew install gnupg
           command -v restic || brew install restic
-          python3 -m venv .venv
-          .venv/bin/python -m pip install PyYAML
-          .venv/bin/python -m unittest discover -s tests -v
-  databases:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {engine: mysql, image: 'docker.io/library/mysql:8.4'}
-          - {engine: mariadb, image: 'docker.io/library/mariadb:11.4'}
-          - {engine: postgres, image: 'docker.io/library/postgres:17-alpine'}
-    env:
-      TEST_ENGINE: ${{ matrix.engine }}
-      TEST_IMAGE: ${{ matrix.image }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - run: podman pull "$TEST_IMAGE"
-      - run: /usr/bin/python3 -m unittest discover -s tests -p test_sql.py -v
+          python3 -m unittest discover -s tests -v

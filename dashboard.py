@@ -5,7 +5,6 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import shutil
 import subprocess as sp
@@ -17,9 +16,9 @@ from types import SimpleNamespace
 import backup as b
 
 DATA = b.DATA
-STATE = DATA / "last-job.json"
-LOCK = DATA / "dashboard.lock"
-DEFAULT = b.HOME / "Backups"
+STATE = b.private("catalog-job.json")
+LOCK = b.private("dashboard.lock")
+DEFAULT = b.COPIES
 ACTIONS = ("create", "verify", "restore")
 check = b.check
 
@@ -28,66 +27,41 @@ def registered():
     return {b.ident(s["name"]): Path(s["path"]).resolve() for s in b.registered()}
 
 
-def local(raw, linux=False):
-    check(isinstance(raw, str) and raw.strip() and len(raw) <= 4096 and
-          not any(ord(ch) < 32 for ch in raw), "Elige una ruta válida.")
-    raw = raw.strip()
-    if re.match(r"^[A-Za-z]:[\\/]", raw):
-        raw = "/mnt/" + raw[0].lower() + raw[2:].replace("\\", "/")
-    if raw == "~" or raw.startswith("~/"):
-        raw = str(b.HOME) + raw[1:]
-    path = Path(raw)
-    check(path.is_absolute() and ".." not in path.parts, "Usa una ruta absoluta o ~/carpeta.")
-    check(not path.is_symlink(), "Usa la ruta real en lugar de un enlace.")
-    path = path.resolve()
-    check(path.is_relative_to(b.HOME) or path.is_relative_to(DATA / "copies") or
-          (not linux and re.match(r"^/mnt/[a-z](/|$)", str(path))),
-          "Elige una ruta de tu carpeta local." if linux else
-          "Elige una ruta de tu carpeta local o una unidad de Windows.")
-    return path
-
-
 def destination(raw, restore=False):
-    path = local(raw, linux=restore)
-    check(not any(path.is_relative_to(p) for p in [*registered().values(), b.OPEN, b.RUST]),
-          "Elige un destino fuera de los sitios y sus datos.")
-    if path.is_relative_to(b.HOME):
-        parts = path.relative_to(b.HOME).parts
-        check(not any(p.startswith(".") for p in parts) or
-              (not restore and path.is_relative_to(DATA / "copies")),
-              "Elige una carpeta de trabajo visible.")
+    base = b.RESTORES if restore else DEFAULT
+    path = b.confined(raw, base)
     if restore:
-        check(not os.path.lexists(path), "El destino ya existe. Escribe el nombre de una carpeta nueva.")
+        check(path != base and not os.path.lexists(path),
+              "El destino ya existe. Escribe el nombre de una carpeta nueva.")
     else:
         check(not path.exists() or path.is_dir(), "El destino debe ser una carpeta.")
     return path
 
 
 def browse(data):
-    path = local(data.get("path") or str(b.HOME))
+    base = b.RESTORES if data.get("restore") is True else DEFAULT
+    path = b.confined(data.get("path") or base, base)
     check(path.is_dir(), "No se encuentra la carpeta.")
     files, folders = [], []
     for entry in path.iterdir():
         if entry.name.startswith(".") or entry.is_symlink():
             continue
         try:
-            if entry.is_dir():
+            if entry.is_dir() and entry.name != b.snapshots.STORE:
                 folders.append(entry.name)
             elif entry.name.endswith((".gpg", b.snapshots.SUFFIX)) and entry.is_file():
                 files.append([entry.name, entry.stat().st_size, int(entry.stat().st_mtime)])
         except OSError:
             continue
-    try:
-        parent = str(local(str(path.parent)))
-    except ValueError:
-        parent = None
+    parent = str(path.parent) if path != base else None
     return dict(path=str(path), parent=parent, folders=sorted(folders, key=str.casefold),
                 files=sorted(files, key=lambda x: -x[-1]))
 
 
 def save(job):
-    tmp = DATA / (job["id"] + ".tmp")
-    tmp.write_text(json.dumps(job, ensure_ascii=False))
+    tmp = DATA / (secrets.token_hex(12) + ".tmp")
+    with tmp.open("x") as f:
+        json.dump(job, f, ensure_ascii=False)
     tmp.replace(STATE)
 
 
@@ -129,14 +103,12 @@ def arguments(data):
         args.testing = data.get("testing") is True
         args.allow_missing = data.get("missing") is True
     else:
-        args.file = local(data.get("file"))
+        args.file = b.confined(data.get("file"), DEFAULT)
         check(args.file.is_file() and args.file.suffix in (".gpg", b.snapshots.SUFFIX), "Selecciona un archivo .gpg o .lerd-snapshot.")
         if action == "restore":
             check(data.get("confirmed") is True, "Confirma la restauración.")
             args.to = destination(data.get("to"), True)
-            args.service = b.ident(data["service"]) if data.get("service") else None
-            args.import_db = data.get("sql") is True
-            args.activate_data = data.get("extras") is True
+            check(not any(data.get(k) for k in ("sql", "extras", "service")), "Unsupported restore option")
     return args
 
 
@@ -160,7 +132,7 @@ def start(data):
 
 def explain(exc):
     if isinstance(exc, sp.CalledProcessError):
-        return "Error de Podman o del motor SQL. Comprueba el servicio y sus permisos. Si importabas, revisa las bases creadas."
+        return "Lerd no pudo exportar la base de datos. Comprueba el servicio y sus permisos."
     if isinstance(exc, (tarfile.TarError, EOFError, BrokenPipeError)) or "GPG" in str(exc):
         return "No se pudo procesar la copia. Comprueba la contraseña y la integridad del archivo."
     if isinstance(exc, (OSError, ValueError)) and not isinstance(exc, (json.JSONDecodeError, UnicodeError)):
@@ -216,7 +188,7 @@ def worker():
     save(job)
 
 
-PREFS = DATA / "preferences.json"
+PREFS = b.private("catalog-preferences.json")
 INTERVALS = (0, 1, 6, 12, 24, 168)
 
 
@@ -226,6 +198,7 @@ def preferences(private=False):
     if PREFS.exists():
         check(not PREFS.is_symlink() and not PREFS.stat().st_mode & 0o077, "Unsafe settings permissions")
         data.update(json.loads(PREFS.read_text()))
+        destination(data["out"])
     if not private:
         data.pop("password", None)
     return data
@@ -240,7 +213,7 @@ def write_preferences(data):
 
 
 def configure(data):
-    with (DATA / "settings.lock").open("a") as lock:
+    with b.private("settings.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         hours = data.get("hours", 0)
         check(type(hours) is int and hours in INTERVALS, "Invalid interval")
@@ -265,13 +238,13 @@ def configure(data):
 def tick():
     if not PREFS.exists():
         return
-    with (DATA / "settings.lock").open("a") as lock:
+    with b.private("settings.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         prefs = preferences(private=True)
         now = int(time.time())
         if not prefs["hours"] or now < prefs["last"] + prefs["hours"] * 3600:
             return
-        if not Path(prefs["out"]).is_dir():
+        if not destination(prefs["out"]).is_dir():
             raise ValueError("Scheduled destination not mounted or missing")
         if (status() or {}).get("state") == "running":
             return
@@ -283,12 +256,12 @@ def tick():
 
 def recent():
     copies = []
-    for folder in {DEFAULT, DATA / "copies", Path(preferences()["out"])}:
+    for folder in {DEFAULT, destination(preferences()["out"])}:
         if not folder.is_dir() or folder.is_symlink() or not os.access(folder, os.R_OK | os.X_OK):
             continue
         for path in folder.iterdir():
             try:
-                if path.name.endswith((".tar.gz.gpg", b.snapshots.SUFFIX)) and path.is_file() and not path.is_symlink():
+                if path.name.endswith((".tar.gz.gpg", b.snapshots.SUFFIX)) and not path.is_symlink() and path.is_file():
                     stat = path.stat()
                     copies.append([str(path), stat.st_size, int(stat.st_mtime)])
             except OSError:
@@ -298,9 +271,8 @@ def recent():
 
 def api(op, data):
     if op == "state":
-        return dict(job=status(), home=str(b.HOME), default=preferences()["out"], prefs=preferences(), restic=bool(shutil.which("restic")), cli=str(DATA / "copies"),
+        return dict(job=status(), home=str(b.RESTORES), default=preferences()["out"], prefs=preferences(), restic=bool(shutil.which("restic")), cli=str(DEFAULT),
                     recent=recent(),
-                    drives=[str(p) for p in Path("/mnt").glob("[a-z]") if p.is_dir()],
                     sites=list(registered()))
     if op == "status":
         job = status()
@@ -310,14 +282,8 @@ def api(op, data):
     if op == "plan":
         with open(os.devnull, "w") as devnull, contextlib.redirect_stdout(devnull):
             plans = b.inventory(data.get("site") or None, data.get("testing") is True)
-        warning = ""
-        if plans.get("openship", {}).get("extra") == "openship":
-            try:
-                with b.openship_lock():
-                    pass
-            except (OSError, ValueError) as exc:
-                warning = explain(exc)
-        return dict(projects=summary(plans), warning=warning)
+        pending = [db for p in plans.values() for db in p["unlisted"]]
+        return dict(projects=summary(plans), warning=", ".join(pending))
     if op == "settings":
         check(os.environ.get("LERD_METHOD") == "POST", "Se requiere POST.")
         return dict(prefs=configure(data))
@@ -328,8 +294,7 @@ def api(op, data):
 
 
 if __name__ == "__main__":
-    os.umask(0o077)
-    DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+    b.prepare()
     if sys.argv[1] == "tick":
         tick()
     elif sys.argv[1] == "worker":

@@ -54,7 +54,7 @@ details summary{cursor:pointer}details p{margin:7px 0}
 </div>
 <section class="lerd-card section">
 <h3>Destino y cifrado</h3>
-<div class="group"><label for="out">Guardar en</label><div class="line"><input id="out" required spellcheck="false"><button type="button" id="chooseOut">Explorar</button></div><small class="lerd-muted">Carpeta local o unidad de Windows en WSL. Se creará si no existe.</small></div>
+<div class="group"><label for="out">Guardar en</label><div class="line"><input id="out" required spellcheck="false"><button type="button" id="chooseOut">Explorar</button></div><small class="lerd-muted">Elige la carpeta copies del plugin o una subcarpeta. Se creará si no existe.</small></div>
 <label class="check"><input type="checkbox" id="incremental"> Incremental con Restic</label><small id="incNote" class="lerd-muted"></small>
 <label class="group">Contraseña de la copia<input id="pass" type="password" minlength="12" maxlength="1024" autocomplete="new-password" required placeholder="Mínimo 12 caracteres"></label>
 <label class="group">Repetir contraseña<input id="repeat" type="password" required autocomplete="new-password"></label>
@@ -70,18 +70,15 @@ details summary{cursor:pointer}details p{margin:7px 0}
 <label class="group">Contraseña de la copia<input id="unlock" type="password" minlength="12" required autocomplete="off"></label>
 <div class="actions"><button id="verify" class="primary">Verificar copia</button></div>
 <div id="verified" class="lerd-card flush" hidden></div>
-<small class="lerd-muted">La verificación comprueba la integridad y muestra los proyectos incluidos. Usa Explorar para buscar copias en otra unidad.</small>
+<small class="lerd-muted">Para recuperar una copia de otro equipo, colócala en la carpeta copies del plugin.</small>
 </section>
 <section class="lerd-card section">
 <h3>Restauración</h3>
 <p id="hint" class="lerd-muted">Selecciona un archivo y verifica la copia para habilitar estas opciones.</p>
 <div id="options" class="stack">
 <label class="group">Proyecto de la copia<select id="which"><option value="">Todos los proyectos</option></select></label>
-<div class="group"><label for="target">Carpeta local nueva</label><div class="line"><input id="target" spellcheck="false"><button id="chooseTarget" type="button">Explorar</button></div><small class="lerd-muted">La carpeta debe estar libre. Se guardarán los archivos y la configuración sin sustituir proyectos.</small></div>
-<label id="sqlOption" class="check"><input id="sql" type="checkbox"> Crear e importar bases SQL nuevas</label>
-<label class="group" id="serviceOption" hidden>Servicio SQL de destino<input id="service" placeholder="Usar el servicio original"></label>
-<label id="extrasOption" class="check"><input id="extras" type="checkbox"> Instalar los datos externos de OpenShip o Rustrak</label>
-<p class="lerd-muted" id="restoreNote">Los volcados SQL y los datos externos quedarán en .lerd-backup.</p>
+<div class="group"><label for="target">Carpeta local nueva</label><div class="line"><input id="target" spellcheck="false"><button id="chooseTarget" type="button">Explorar</button></div><small class="lerd-muted">Elige una carpeta nueva dentro de restores. Se conservarán los proyectos originales.</small></div>
+<p class="lerd-muted" id="restoreNote">Los volcados SQL se guardarán en .lerd-backup para importarlos desde Lerd.</p>
 <div class="actions"><button class="primary" id="beginRestore" type="button">Revisar restauración</button></div>
 </div></section>
 </form>
@@ -119,7 +116,7 @@ details summary{cursor:pointer}details p{margin:7px 0}
 </div></dialog>
 <dialog id="confirm"><div class="stack">
 <h3>Confirmar restauración</h3><p id="confirmText"></p><p class="lerd-mono" id="confirmPath"></p>
-<p id="effects"></p><p class="lerd-muted">Restaura solo copias de confianza. Si la importación falla, pueden quedar bases nuevas parcialmente importadas.</p>
+<p id="effects"></p><p class="lerd-muted">Restaura solo copias de confianza. No se modificarán los servicios.</p>
 <div class="lerd-toolbar actions"><button type="button" id="cancel">Cancelar</button><button type="button" id="apply" class="primary">Restaurar ahora</button></div>
 </div></dialog>
 </main><script src="lerd.js"></script><script src="i18n.js"></script><script src="app.js"></script>
