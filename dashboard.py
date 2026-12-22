@@ -111,7 +111,12 @@ def status():
 
 def summary(plans):
     return [dict(name=b.ident(name), databases=[b.dbname(x["database"]) for x in v["sql"]],
-                 missing=v.get("missing", []), extra=v.get("extra")) for name, v in plans.items()]
+                 missing=v.get("missing", []), extra=v.get("extra"), admin=v.get("admin") is True,
+                 maria=any(x.get("engine", "mariadb")=="mariadb" for x in v["sql"]),
+                 custom=v.get("site",{}).get("runtime")=="fpm-custom",php="phpBundle" in v,
+                 origin=v.get("originNet",""),envWarning=bool(v.get("envWarning")),connections=v.get("connections",[]),
+                 images=[k for k,m in v.get("transfer", {}).items() if "image" in m],
+                 users=sum(m.get("accounts",0) for m in v.get("transfer", {}).values())) for name, v in plans.items()]
 
 
 def arguments(data):
@@ -122,6 +127,10 @@ def arguments(data):
     check(isinstance(password, str) and 12 <= len(password) <= 1024 and len(password.encode()) <= 1024
           and not any(c in password for c in "\x00\r\n"), "Introduce una contraseña de 12 caracteres como mínimo.")
     args = SimpleNamespace(action=action, site=site, passphrase=password, key_file=None)
+    args.php_images = data.get("php") is True
+    args.images = data.get("images") is True
+    args.accounts = data.get("accounts") is True
+    args.link_sites = action=="restore" and data.get("link") is True
     if action == "create":
         check(not site or site in registered(), "El proyecto ya no está vinculado.")
         args.out = destination(data.get("out"))
@@ -137,6 +146,18 @@ def arguments(data):
             args.service = b.ident(data["service"]) if data.get("service") else None
             args.import_db = data.get("sql") is True
             args.activate_data = data.get("extras") is True
+            args.adapt=data.get("adapt") is True
+            args.replace_root=data.get("replaceRoot") is True
+            args.repair=data.get("repair") is True
+            args.network=data.get("network")
+            args.probe=data.get("probe") is True
+            args.write_dbs=data.get("write",[])
+            check(isinstance(args.write_dbs,list) and all(isinstance(x,str) for x in args.write_dbs)
+                  and len(set(args.write_dbs))==len(args.write_dbs)
+                  and (args.replace_root or args.repair or not args.write_dbs), "Selección de permisos no válida")
+            b.portable.options(args)
+            check(not (args.accounts or args.images) or args.import_db, "Activa la restauración SQL.")
+            check(not (args.images and args.service), "Deja el servicio de destino vacío para instalar la imagen.")
     return args
 
 
@@ -178,7 +199,7 @@ class Progress:
         if "\n" in self.line:
             msg, self.line = self.line.split("\n", 1)
             if msg.startswith(("Guardando ", "Exportando ", "Importando en ", "Archivos restaurados:",
-                               "Verificado:", "Datos instalados:")):
+                               "Verificado:", "Datos instalados:", "Vinculando ", "Instalando PHP ", "Preparando MariaDB ", "Restaurando usuarios de ")):
                 self.job.update(message=msg[:300])
                 if msg.startswith("Archivos restaurados:"):
                     self.job["path"] = msg.partition(": ")[2]
@@ -206,10 +227,14 @@ def worker():
                 save(job)
                 plans = b.read_copy(args)
                 if args.action == "restore":
-                    job.update(path=str(args.to))
+                    job.update(path=str(args.to),replaced=getattr(args,"replaced",0),checks=getattr(args,"results",[]))
+                else:
+                    job.update(network=b.portable.available_network())
             job.update(projects=summary(plans))
         job.update(state="done", message={"create": "Copia cifrada creada", "verify": "Copia verificada",
                                          "restore": "Restauración completada"}[args.action])
+        if getattr(args,"probe",False) and (not job["checks"] or any(x[1]!="OK" for x in job["checks"])):
+            job.update(message="Archivos restaurados. Revisa las conexiones pendientes.",warning=True)
     except Exception as exc:
         job.update(state="error", message=explain(exc))
     job.update(finished=int(time.time()))

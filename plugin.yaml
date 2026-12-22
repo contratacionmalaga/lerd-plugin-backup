@@ -2,7 +2,7 @@ api_version: 1
 name: backup
 lerd: ">=2.0"
 platforms: [linux, macos]
-version: 1.2.0
+version: 1.7.0
 description: Encrypted project backups and selective restores for Linux, WSL and macOS
 docs: DOCS.md
 requires: [python3, gpg, podman]

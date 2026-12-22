@@ -20,6 +20,11 @@ label.check{display:flex;gap:8px;align-items:baseline}
 .lerd-card,.lerd-row,small,p,.lerd-mono,button{overflow-wrap:anywhere}
 .lerd-row button{max-width:100%;white-space:normal;text-align:left}
 .actions{justify-content:flex-end}
+#writes{padding:12px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:10px}
+.permission{display:grid;grid-template-columns:minmax(0,1fr) min(48%,190px);align-items:center;gap:10px;padding:10px 0;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent)}
+.permission .group{gap:3px;overflow-wrap:anywhere}
+.permission select{min-height:36px}
+@media(max-width:550px){.permission{grid-template-columns:1fr}}
 dialog{max-width:min(620px,96vw);width:100%}
 #entries{max-height:42vh;overflow:auto}#entries button{display:flex;align-items:center;gap:10px;flex:1}
 #entries svg,.line svg{width:16px;height:16px;flex-shrink:0}
@@ -37,7 +42,7 @@ details summary{cursor:pointer}details p{margin:7px 0}
 <section id="job" hidden class="lerd-card section" aria-live="polite">
 <div class="row"><strong id="jobTitle"></strong><span id="jobState" class="lerd-pill"></span></div>
 <progress id="progress" aria-label="Operación en curso"></progress>
-<p id="message"></p><p id="resultPath" class="lerd-mono"></p>
+<p id="message"></p><div id="sqlChecks" class="group" hidden></div><p id="resultPath" class="lerd-mono"></p>
 <div class="row"><small class="lerd-muted" id="duration"></small><button type="button" id="useCopy" hidden>Abrir copia</button></div>
 </section>
 <p id="error" role="alert" hidden></p>
@@ -56,6 +61,13 @@ details summary{cursor:pointer}details p{margin:7px 0}
 <h3>Destino y cifrado</h3>
 <div class="group"><label for="out">Guardar en</label><div class="line"><input id="out" required spellcheck="false"><button type="button" id="chooseOut">Explorar</button></div><small class="lerd-muted">Carpeta local o unidad de Windows en WSL. Se creará si no existe.</small></div>
 <label class="check"><input type="checkbox" id="incremental"> Incremental con Restic</label><small id="incNote" class="lerd-muted"></small>
+<label class="check" id="savePHPOption" hidden><input type="checkbox" id="savePHP"> Incluir PHP personalizado, su base y capas intermedias</label>
+<div class="group" id="move" hidden>
+<strong>Traslado de MariaDB</strong>
+<label class="check"><input type="checkbox" id="saveImages"> Incluir imagen de MariaDB</label>
+<label class="check"><input type="checkbox" id="saveUsers"> Incluir usuarios y permisos de las bases seleccionadas</label>
+<small class="lerd-muted">Solo en copias completas. Guarda las credenciales de aplicación cifradas. Excluye root, cuentas del sistema, roles y permisos globales.</small>
+</div>
 <label class="group">Contraseña de la copia<input id="pass" type="password" minlength="12" maxlength="1024" autocomplete="new-password" required placeholder="Mínimo 12 caracteres"></label>
 <label class="group">Repetir contraseña<input id="repeat" type="password" required autocomplete="new-password"></label>
 <p class="lerd-muted">Guarda la contraseña por separado. La necesitarás para recuperar los archivos.</p>
@@ -78,9 +90,24 @@ details summary{cursor:pointer}details p{margin:7px 0}
 <div id="options" class="stack">
 <label class="group">Proyecto de la copia<select id="which"><option value="">Todos los proyectos</option></select></label>
 <div class="group"><label for="target">Carpeta local nueva</label><div class="line"><input id="target" spellcheck="false"><button id="chooseTarget" type="button">Explorar</button></div><small class="lerd-muted">La carpeta debe estar libre. Se guardarán los archivos y la configuración sin sustituir proyectos.</small></div>
+<label class="check" id="phpOption" hidden><input type="checkbox" id="php"> Instalar las imágenes de PHP personalizado</label>
 <label id="sqlOption" class="check"><input id="sql" type="checkbox"> Crear e importar bases SQL nuevas</label>
 <label class="group" id="serviceOption" hidden>Servicio SQL de destino<input id="service" placeholder="Usar el servicio original"></label>
+<label class="check" id="imageOption" hidden><input type="checkbox" id="images"> Instalar la imagen y crear el servicio MariaDB</label>
+<label class="check" id="userOption" hidden><input type="checkbox" id="accounts"> Restaurar usuarios nuevos y sus permisos</label>
+<small class="lerd-muted" id="moveHint" hidden>Activa SQL y usa el servicio original para gestionar las conexiones.</small>
+<div class="lerd-mono" id="networks" hidden></div>
+<label class="check" id="adaptOption" hidden><input type="checkbox" id="adapt"> Usar la subred de destino para las cuentas de la red original</label>
+<label class="check" id="replaceRootOption" hidden><input type="checkbox" id="replaceRoot"> Sustituir root por cuentas locales</label>
+<label class="check" id="repairOption" hidden><input type="checkbox" id="repair"> Completar automáticamente las conexiones incompletas</label>
+<div class="group" id="writes" hidden>
+<strong>Permisos de las cuentas nuevas</strong>
+<small class="lerd-muted">Solo se editarán .env y .env.lerd_override en los proyectos recuperados.</small>
+<small class="lerd-muted">Solo lectura permite SELECT. La escritura añade INSERT, UPDATE y DELETE. Los permisos de las cuentas importadas se conservan.</small><div id="writeList" class="group"></div></div>
+<label class="check" id="probeOption" hidden><input type="checkbox" id="probe"> Comprobar conexiones MariaDB desde PHP al terminar</label>
 <label id="extrasOption" class="check"><input id="extras" type="checkbox"> Instalar los datos externos de OpenShip o Rustrak</label>
+<label class="check"><input type="checkbox" id="link"> Vincular automáticamente los proyectos en Lerd</label>
+<small class="lerd-muted">Solo vincula proyectos de confianza. Lerd puede construir contenedores e iniciar servicios.</small>
 <p class="lerd-muted" id="restoreNote">Los volcados SQL y los datos externos quedarán en .lerd-backup.</p>
 <div class="actions"><button class="primary" id="beginRestore" type="button">Revisar restauración</button></div>
 </div></section>
@@ -119,7 +146,7 @@ details summary{cursor:pointer}details p{margin:7px 0}
 </div></dialog>
 <dialog id="confirm"><div class="stack">
 <h3>Confirmar restauración</h3><p id="confirmText"></p><p class="lerd-mono" id="confirmPath"></p>
-<p id="effects"></p><p class="lerd-muted">Restaura solo copias de confianza. Si la importación falla, pueden quedar bases nuevas parcialmente importadas.</p>
+<p id="effects"></p><strong id="trust" hidden>Esta operación requiere confiar en el código y las imágenes de la copia.</strong><p class="lerd-muted">Restaura solo copias de confianza. Si la importación falla, pueden quedar bases nuevas parcialmente importadas.</p>
 <div class="lerd-toolbar actions"><button type="button" id="cancel">Cancelar</button><button type="button" id="apply" class="primary">Restaurar ahora</button></div>
 </div></dialog>
 </main><script src="lerd.js"></script><script src="i18n.js"></script><script src="app.js"></script>

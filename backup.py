@@ -22,6 +22,8 @@ import uuid
 
 import yaml
 import snapshots
+import transfer
+import portable
 
 from engines import Server, dbname, engine_for
 
@@ -110,6 +112,11 @@ def databases(root, site, config):
             continue
         prefix = key[:-8]
         host = env.get(prefix + "HOST") or env.get("DB_HOST")
+        if not host:
+            # Resolve only a unique explicit site mapping, never guess a service by name.
+            mapped = {svc for svc,base in dbs if base==name}
+            if len(mapped)==1:
+                continue
         if host in ("127.0.0.1", "localhost", "::1"):
             default = "5432" if env.get("DB_CONNECTION") in ("postgres", "pgsql", "postgresql") else "3306"
             service = from_port(env.get(prefix + "PORT") or env.get("DB_PORT") or default)
@@ -148,7 +155,16 @@ def inventory(selected=None, testing=False):
             auth = options.get("auth")
             key = (service, engine, auth)
             if key not in catalogs:
-                catalogs[key] = Server(service, engine, auth).catalog()
+                server = Server(service, engine, auth)
+                try:
+                    catalogs[key] = server.catalog()
+                except sp.CalledProcessError:
+                    if engine != "mariadb" or auth:
+                        raise
+                    catalogs[key] = Server(service, engine, "container").catalog()
+                    catalogs[("container", key)] = True
+            if catalogs.get(("container", key)):
+                auth = "container"
             catalog = catalogs[key]
             if db not in catalog:
                 missing.append(f"{service}/{db}")
@@ -161,7 +177,8 @@ def inventory(selected=None, testing=False):
                 sql.append(dict(service=service, database=dbname(db), charset=charset,
                                 collation=collation, engine=engine, auth=auth))
         extra = profile(name, config)
-        plans[name] = dict(site=site, sql=sql, extra=extra, missing=missing)
+        plans[name] = dict(site=site, sql=sql, extra=extra, missing=missing, admin=transfer.uses_admin(root))
+        portable.describe(root,plans[name])
         print(name, "·", root, flush=True)
         for absent in missing:
             print("  AVISO: base declarada inexistente:", absent)
@@ -279,14 +296,22 @@ def dump(tar, name, item, work):
     path.unlink()
 
 
-def write_archive(stream, plans, work, raw=False):
+def write_archive(stream, plans, work, raw=False, bundle=None):
     wrapper = contextlib.nullcontext(stream) if raw else gzip.GzipFile(fileobj=stream, mode="wb", compresslevel=2)
     with wrapper as compressed, \
             tarfile.open(fileobj=compressed, mode="w|", bufsize=256*1024) as tar:
         tar.dereference = True  # Los enlaces simbólicos se registran aparte.
         version = 2 if any(i["engine"] != "mariadb" or i["auth"] == "container"
                            for plan in plans.values() for i in plan["sql"]) else 1
+        if bundle:
+            version = 4 if any("phpBundle" in p for p in plans.values()) else 3
         add_bytes(tar, "manifest.json", dict(format=version, projects=plans))
+        if bundle:
+            accounts, images = bundle
+            for key, records in accounts.items():
+                add_bytes(tar, key, records)
+            for identity in images:
+                tar.add(work/(identity+".tar"), transfer.image_path(identity), recursive=False)
         links = {}
         for name, plan in plans.items():
             dest = f"{META}/{name}"
@@ -388,13 +413,14 @@ def create(args, plans):
             with openship_lock():
                 shutil.copytree(OPEN, work / "openship", symlinks=True,
                                 ignore=shutil.ignore_patterns("data.lock", "data.lock.guard", "ports.json"))
+        bundle = transfer.prepare(plans, args, work, CONFIG)
         if getattr(args, "incremental", False):
             return snapshots.create(dest, plans, work, key)
         part = folder / (dest.name + ".part")
         try:
             with part.open("xb") as f:
                 with cipher(key, output=f) as stream:
-                    write_archive(stream, plans, work)
+                    write_archive(stream, plans, work, bundle=bundle if any(bundle) else None)
                 f.flush()
                 os.fsync(f.fileno())
             check(not dest.exists(), "El fichero ya existe")
@@ -449,17 +475,24 @@ def restore_links(links, plans, stage):
         path.symlink_to(value)
 
 
-def extract(stream, stage, site, raw=False):
+def extract(stream, stage, site, raw=False, restore=None):
     wrapper = contextlib.nullcontext(stream) if raw else gzip.GzipFile(fileobj=stream, mode="rb")
     with wrapper as decoded, \
             tarfile.open(fileobj=decoded, mode="r|", bufsize=64*1024, **({"stream": True} if sys.version_info >= (3, 13) else {})) as tar:
         first = tar.next()
         check(first and first.name == "manifest.json", "No es una copia de este plugin")
         manifest = load_json(tar, first)
-        check(manifest["format"] in (1, 2), "Formato incompatible")
+        check(manifest["format"] in (1, 2, 3, 4), "Formato incompatible")
         plans = {ident(k): v for k, v in manifest["projects"].items() if not site or site == k}
         check(plans, "El proyecto no está en la copia.")
-        required = set(plans)
+        for plan in plans.values():
+            check("_accounts" not in plan and (manifest["format"]>=3 or "transfer" not in plan) and (manifest["format"]==4 or "phpBundle" not in plan),
+                  "Metadatos de traslado no válidos")
+        # Preview actual active files even for older manifests. Keep secrets in memory only.
+        preview = {name:{} for name in plans}
+        preview_budget = 32*1024*1024
+        private = transfer.members(plans)
+        required = set(plans) | set(private)
         for name, plan in plans.items():
             required.add(f"{META}/{name}/site.json")
             for item in plan["sql"]:
@@ -476,8 +509,18 @@ def extract(stream, stage, site, raw=False):
             seen.add(m.name)
             if m.name == "links.json":
                 links = load_json(tar, m)
+            elif m.name in private:
+                transfer.receive(tar, m, private[m.name], stage, restore)
+                required.discard(m.name)
             elif selected_path(m.name, plans):
                 required.discard(m.name)
+                if not stage:
+                    name, _, leaf = m.name.partition("/")
+                    if name in preview and leaf in portable.PREVIEW_FILES:
+                        allowed = m.isfile() and 0 <= m.size <= min(portable.MAX_ENV,preview_budget)
+                        preview[name][leaf] = tar.extractfile(m).read() if allowed else None
+                        if allowed:
+                            preview_budget -= m.size
                 if stage:
                     path = stage / m.name
                     if m.isdir():
@@ -492,11 +535,34 @@ def extract(stream, stage, site, raw=False):
         while decoded.read(1024*1024):
             pass
         check(not required and isinstance(links, dict), "Copia incompleta")
+        if not stage:
+            for name,plan in plans.items():
+                for leaf in portable.PREVIEW_FILES:
+                    if name+"/"+leaf in links:
+                        preview[name][leaf] = None
+                portable.describe(Path(name),plan,preview[name])
         return plans, links, directories
 
 
-def activate(target, plans, args):
+def activate(target, plans, args, work=None):
     extras = []
+    if args.activate_data:
+        for name, plan in plans.items():
+            kind = plan["extra"]
+            if not kind:
+                continue
+            check(kind in ("openship", "rustrak") and kind == name, "Datos externos no reconocidos")
+            dest = OPEN if kind == "openship" else RUST
+            check(not os.path.lexists(dest), f"{dest} ya existe. Se conserva sin modificar.")
+            extras.append((kind, target / META / name / kind, dest))
+    current=portable.options(args)
+    replacements,changes={},{}
+    replace_root, repair = getattr(args,"replace_root",False), getattr(args,"repair",False)
+    if replace_root or repair:
+        replacements,changes=portable.plan_replacements(target,plans,current,args.write_dbs,
+                                                        repair=repair,replace_root=replace_root)
+    installed, users = transfer.provision(target, plans, args, work, CONFIG, LERD, registered,current)
+    servers = {}
     imports = {}
     if args.import_db:
         for name, plan in plans.items():
@@ -510,21 +576,31 @@ def activate(target, plans, args):
                     check(origin == (previous["service"], previous.get("engine", "mariadb")),
                           "Multiple source databases would share one destination")
                     continue
-                server = Server(service, engine, item.get("auth"))
-                check(db not in server.catalog(), f"{service}/{db} ya existe. Se conserva sin modificar.")
+                auth = "container" if service in installed else item.get("auth")
+                server = Server(service, engine, auth)
+                try:
+                    existing = server.catalog()
+                except sp.CalledProcessError:
+                    if engine != "mariadb" or service in installed:
+                        raise
+                    server = Server(service, engine, "socket" if server.auth=="container" else "container")
+                    existing = server.catalog()
+                if service in users or any(a["service"]==service for a in replacements.values()):
+                    check(engine=="mariadb", "Servicio de cuentas incompatible")
+                    servers[service] = server
+                check(db not in existing, f"{service}/{db} ya existe. Se conserva sin modificar.")
                 imports[service, db] = (server, item, target / dump_path(name, item))
-    if args.activate_data:
-        for name, plan in plans.items():
-            kind = plan["extra"]
-            if not kind:
-                continue
-            check(kind in ("openship", "rustrak") and kind == name, "Datos externos no reconocidos")
-            dest = OPEN if kind == "openship" else RUST
-            check(not os.path.lexists(dest), f"{dest} ya existe. Se conserva sin modificar.")
-            extras.append((kind, target / META / name / kind, dest))
+    for service, records in users.items():
+        transfer.check_users(servers[service], records)
     for (service, db), (server, item, path) in imports.items():
         print("Importando en", service, db, flush=True)
         server.restore(item, path)
+    for service, records in users.items():
+        print("Restaurando usuarios de", service, flush=True)
+        transfer.apply_users(servers[service], records)
+    if replacements:
+        portable.create_replacements(replacements,changes,servers)
+        args.replaced=len(replacements)
     for kind, src, dest in extras:
         dest.parent.mkdir(parents=True, exist_ok=True)
         if kind == "rustrak":
@@ -533,6 +609,10 @@ def activate(target, plans, args):
         else:
             shutil.copytree(src, dest, symlinks=True)
         print("Datos instalados:", dest)
+    if getattr(args, "link_sites", False):
+        transfer.link_sites(target, plans, registered,getattr(args,"php_images",False))
+    if getattr(args,"probe",False):
+        args.results=portable.probe(target,plans)
 
 
 def read_copy(args):
@@ -553,7 +633,7 @@ def read_copy(args):
             else:
                 f = stack.enter_context(args.file.open("rb"))
                 stream = stack.enter_context(cipher(key, source=f))
-            plans, links, directories = extract(stream, stage, args.site, raw=raw)
+            plans, links, directories = extract(stream, stage, args.site, raw=raw, restore=args if stage else None)
         for name, plan in plans.items():
             for absent in plan.get("missing", []):
                 print("AVISO: base ausente en origen:", absent)
@@ -568,7 +648,9 @@ def read_copy(args):
             stage.rename(target)
             print("Archivos restaurados:", target, flush=True)
             print("Configuración y datos:", target / META, flush=True)
-            activate(target, plans, args)
+            activate(target, plans, args, Path(tmp))
+            for plan in plans.values():
+                plan.pop("_accounts", None)
     return plans
 
 
@@ -594,6 +676,12 @@ def main(action):
             p.add_argument("--service", help="Servicio SQL de destino")
             p.add_argument("--activate-data", action="store_true", help="Instalar volúmenes externos ausentes")
     if action != "plan":
+        if action != "verify":
+            p.add_argument("--php-images", action="store_true", help="Incluir o instalar PHP personalizado")
+            p.add_argument("--images", action="store_true", help="Trasladar imágenes de MariaDB")
+            p.add_argument("--accounts", action="store_true", help="Trasladar usuarios de aplicación MariaDB")
+        if action == "restore":
+            p.add_argument("--link-sites", action="store_true", help="Vincular sitios con Lerd")
         p.add_argument("--key-file", type=Path, help="Fichero privado con la contraseña")
     args = p.parse_args()
     if action == "restore" and args.service and not args.import_db:

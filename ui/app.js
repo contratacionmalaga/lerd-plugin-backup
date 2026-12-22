@@ -44,10 +44,77 @@ function contents(id, projects) {
     details.append(el('summary',p.name));
     details.append(el('p',tr('Código y configuración') + (p.extra ? tr(' · Datos externos') : ''),'lerd-muted'));
     if (p.databases.length) details.append(el('p',p.databases.join(' · '),'lerd-mono'));
+    if (p.admin) details.append(el('p',tr('Revisa las conexiones de aplicación que usan root. El servicio nuevo utiliza una contraseña administrativa diferente.')));
+    if(p.php||p.custom) details.append(el('p',tr('PHP personalizado')+(p.php?' ✓':'')));
+    const roots=(p.connections || []).filter(c=>c.admin).map(c=>c.database);
+    if(roots.length) details.append(el('p',tr('Conexiones root detectadas')+' · '+roots.join(', ')));
+    for (const [label,flag] of [['Conexiones incompletas','incomplete'],['Revisión manual','unsupported']]) {
+      const names=(p.connections || []).filter(c=>c[flag]).map(c=>c.database);
+      if (names.length) details.append(el('p',tr(label)+' · '+names.join(', ')));
+    }
+    if (p.envWarning) details.append(el('p',tr('Revisa los archivos de entorno activos.')));
+    if (p.images?.length) details.append(el('p',tr('Imágenes')+' · '+p.images.join(', ')));
+    if (p.users) details.append(el('p',tr('Usuarios de aplicación')+' · '+p.users));
     if (p.missing.length) details.append(el('p',tr('Ausentes: ') + p.missing.join(', ')));
     row.append(details,el('span',title,'lerd-pill' + (p.missing.length?' warn':'')));
     $(id).append(row);
   }
+}
+function migrationControls(items) {
+  const net=verified?.network || '';
+  const src=[...new Set(items.filter(p=>p.users).map(p=>p.origin || ''))];
+  const sql=$('sql').checked && !$('service').value.trim();
+  const candidates=[];
+  for (const p of items) {
+    for (const c of p.connections || []) {
+      if (!c.unsupported && (c.admin || c.incomplete))
+        candidates.push({key:[p.name,c.service,c.database].join('/'),mode:c.admin?'replaceRoot':'repair'});
+    }
+  }
+  const eligible = {
+    php:items.some(p=>p.php),
+    adapt:src.length===1 && !!src[0] && src[0]!==net && !!net,
+    replaceRoot:candidates.some(c=>c.mode==='replaceRoot'),
+    repair:candidates.some(c=>c.mode==='repair'),
+    probe:items.some(p=>p.maria)
+  };
+  for (const [id,visible] of Object.entries(eligible)) {
+    show(id+'Option',visible);
+    const needsNet=id==='repair'||id==='replaceRoot';
+    const enabled=visible && (id==='php' || (sql && (id!=='adapt' || $('accounts').checked) && (!needsNet||net)));
+    $(id).disabled=!!busy()||!enabled;
+    if (!enabled) $(id).checked=false;
+  }
+  text('networks', tr('Subred de Lerd')+' · '+(src.filter(Boolean).join(', ') || '—')+' → '+(net || tr('No disponible')));
+  show('networks',!!verified && eligible.probe);
+  const old=new Set(selectedWrites());
+  $('writeList').replaceChildren();
+  const selected=new Map();
+  for (const {key,mode} of candidates) {
+    if (!$(mode).checked) continue;
+    if (!selected.has(key)) selected.set(key,new Set());
+    selected.get(key).add(tr(mode==='repair'?'Conexión incompleta':'Sustitución de root'));
+  }
+  show('writes',selected.size>0);
+  for (const [key,reasons] of selected) {
+    const row=el('label','','permission');
+    const [project,service,db]=key.split('/');
+    const name=el('span','','group');
+    name.append(el('strong',db),el('small',[project,service,...reasons].join(' · '),'lerd-muted'));
+    const choice=el('select','');
+    choice.dataset.key=key;
+    choice.setAttribute('aria-label',tr('Permisos')+' · '+key);
+    choice.append(new Option(tr('Solo lectura'),'read'),new Option(tr('Lectura y escritura'),'write'));
+    choice.value=old.has(key)?'write':'read';
+    choice.disabled=!!busy();
+    row.append(name,choice);
+    $('writeList').append(row);
+  }
+  $('savePHP').disabled=$('incremental').checked || $('savePHPOption').hidden || !!busy();
+  if ($('incremental').checked || $('savePHPOption').hidden) $('savePHP').checked=false;
+}
+function selectedWrites() {
+  return Array.from($('writeList').querySelectorAll('select')).filter(s=>s.value==='write').map(s=>s.dataset.key);
 }
 function controls() {
   $('make').disabled = !!busy() || !planReady || (!$('absent').hidden && !$('missing').checked);
@@ -61,8 +128,21 @@ function controls() {
   const extras = items.some(p=>p.extra);
   if (!sql) $('sql').checked = false;
   if (!extras) $('extras').checked = false;
-  show('sqlOption',sql); show('extrasOption',extras); show('serviceOption', $('sql').checked);
-  text('restoreNote', tr('Los datos se extraen a .lerd-backup. ') + ($('sql').checked || $('extras').checked ?
+  const images=items.some(p=>p.images?.length);
+  const accounts=items.some(p=>p.users);
+  show('moveHint',images || accounts);
+  show('imageOption',images); show('userOption',accounts);
+  if (!images || !$('sql').checked) $('images').checked=false;
+  if (!accounts || !$('sql').checked) $('accounts').checked=false;
+  for (const id of ['images','accounts']) $(id).disabled=!!busy() || !$('sql').checked;
+  if ($('images').checked) $('service').value='';
+  for (const id of ['saveImages','saveUsers']) {
+    $(id).disabled=$('incremental').checked || $('move').hidden || !!busy();
+    if ($('incremental').checked || $('move').hidden) $(id).checked=false;
+  }
+  migrationControls(items);
+  show('sqlOption',sql); show('extrasOption',extras); show('serviceOption', $('sql').checked && !$('images').checked);
+  text('restoreNote', tr('Los datos se extraen a .lerd-backup. ') + ($('sql').checked || $('extras').checked || $('link').checked ?
     tr('Solo se activarán los destinos seleccionados que estén libres.') : tr('No se modificará ningún servicio.')));
 }
 async function plan() {
@@ -74,6 +154,8 @@ async function plan() {
     const data = await api('plan',{site:$('scope').value,testing:$('testing').checked});
     if (current !== revision) return;
     contents('sites', data.projects);
+    show('move',data.projects.some(p=>p.maria));
+    show('savePHPOption',data.projects.some(p=>p.custom));
     const missing = data.projects.flatMap(p=>p.missing);
     text('absentList',missing.join(', ')); show('absent', missing.length > 0);
     const n = data.projects.length;
@@ -89,7 +171,8 @@ async function plan() {
 }
 function resetVerification() {
   verified = null; show('verified',false); setOptions('which',[]);
-  $('sql').checked = $('extras').checked = false;
+  for (const id of ['php','adapt','replaceRoot','repair','probe']) $(id).checked=false;
+  $('link').checked = $('accounts').checked = $('images').checked = $('sql').checked = $('extras').checked = false;
   $('service').value = '';
   controls();
 }
@@ -102,8 +185,18 @@ function renderJob(next) {
   const ok = job.state === 'done';
   text('jobTitle', {create:tr('Creación de copia'),verify:tr('Verificación'),restore:tr('Restauración')}[job.action] +
     ' · ' + (job.site || tr('Todos los proyectos')));
-  text('jobState',running?tr('En curso'):ok?tr('Completada'):tr('No completada'));
-  $('jobState').className = 'lerd-pill ' + (running?'accent':ok?'ok':'bad');
+  show('sqlChecks',!!job.replaced || !!job.checks?.length);
+  $('sqlChecks').replaceChildren();
+  if(job.replaced) $('sqlChecks').append(el('strong',tr('Cuentas locales creadas')+' · '+job.replaced));
+  if(job.checks?.length) $('sqlChecks').append(el('strong',tr('Conexiones MariaDB')));
+  for (const [label,code] of job.checks || []) {
+    const row=el('div','','lerd-row');
+    const title={SKIP:'Conexión no comprobada',ROOT:'Se conserva root',PHP:'Revisa la imagen PHP'}[code] || code;
+    row.append(el('span',label,'lerd-mono'),el('span',tr(title),'lerd-pill '+(code==='OK'?'ok':'warn')));
+    $('sqlChecks').append(row);
+  }
+  text('jobState',job.warning?tr('Revisar'):running?tr('En curso'):ok?tr('Completada'):tr('No completada'));
+  $('jobState').className = 'lerd-pill ' + (job.warning?'warn':running?'accent':ok?'ok':'bad');
   const omissions = (job.projects || []).flatMap(p=>p.missing);
   text('message',tr(job.message)+(omissions.length ? tr(' · Bases omitidas: ')+omissions.join(', ') : '')); show('progress',running);
   text('resultPath',job.path || ''); show('resultPath', !!job.path);
@@ -175,7 +268,7 @@ $('tabCreate').onclick=()=>tabs(false);
 $('tabRestore').onclick=()=>tabs(true);
 $('refresh').onclick=init;
 $('scope').onchange=$('testing').onchange=plan;
-$('missing').onchange=$('sql').onchange=$('extras').onchange=$('which').onchange=controls;
+$('service').oninput=$('accounts').onchange=$('repair').onchange=$('replaceRoot').onchange=$('link').onchange=$('images').onchange=$('missing').onchange=$('sql').onchange=$('extras').onchange=$('which').onchange=controls;
 $('file').oninput=resetVerification;
 $('useCopy').onclick=()=>selectFile(job.path);
 $('create').onsubmit=e=>{
@@ -183,7 +276,7 @@ $('create').onsubmit=e=>{
   if ($('make').disabled) return;
   if ($('pass').value !== $('repeat').value) return error(tr('Las contraseñas no coinciden.'));
   run({action:'create',site:$('scope').value,out:$('out').value,testing:$('testing').checked,incremental:$('incremental').checked,
-    missing:$('missing').checked,password:$('pass').value});
+    php:$('savePHP').checked,images:$('saveImages').checked,accounts:$('saveUsers').checked,missing:$('missing').checked,password:$('pass').value});
 };
 $('restore').onsubmit=e=>{
   e.preventDefault(); resetVerification();
@@ -196,6 +289,21 @@ $('beginRestore').onclick=()=>{
   text('confirmPath',$('target').value);
   text('effects', ($('sql').checked ? tr('Se importará el SQL en ')+($('service').value || tr('los servicios originales'))+'. ' :
     tr('No se importará SQL. ')) + ($('extras').checked?tr('Se instalarán los datos externos.'):tr('No se activarán volúmenes externos.')));
+  for (const [id,label] of [['images','Se crearán servicios MariaDB locales.'],['accounts','Se crearán usuarios y se concederán permisos.'],['link','Lerd vinculará los proyectos seleccionados.']]) {
+    if ($(id).checked) $('effects').append(' '+tr(label));
+  }
+  if ($('php').checked) $('effects').append(' '+tr('Se cargarán las imágenes PHP incluidas.'));
+  if ($('adapt').checked || $('replaceRoot').checked || $('repair').checked) $('effects').append(' '+$('networks').textContent+'. ');
+  if (!$('repairOption').hidden) $('effects').append(' '+tr($('repair').checked?
+    'Se completarán las conexiones locales sin credenciales.':'Quedan conexiones incompletas sin resolver.'));
+  if ($('replaceRoot').checked || $('repair').checked) {
+    $('effects').append(' '+tr('Se crearán cuentas por base y se actualizarán los archivos de entorno recuperados.'));
+    for (const item of $('writeList').querySelectorAll('select'))
+      $('effects').append(el('div',item.dataset.key+' · '+item.selectedOptions[0].textContent));
+  }
+  if (!$('replaceRoot').checked && $('images').checked && verified.projects.some(p=>p.admin && (!$('which').value || p.name===$('which').value)))
+    $('effects').append(' '+tr('Revisa las conexiones de aplicación que usan root. El servicio nuevo utiliza una contraseña administrativa diferente.'));
+  show('trust',$('repair').checked || $('php').checked || $('replaceRoot').checked || $('probe').checked || $('images').checked || $('link').checked || $('accounts').checked);
   $('confirm').showModal();
 };
 $('cancel').onclick=()=>$('confirm').close();
@@ -203,7 +311,8 @@ $('apply').onclick=()=>{
   $('confirm').close();
   if (!verified || verified.file !== $('file').value.trim()) return error(tr('Verifica el archivo seleccionado.'));
   run({action:'restore',confirmed:true,site:$('which').value,file:verified.file,to:$('target').value,
-    sql:$('sql').checked, extras:$('extras').checked,service:$('sql').checked?$('service').value.trim():'',
+    php:$('php').checked,adapt:$('adapt').checked,network:verified.network,replaceRoot:$('replaceRoot').checked,repair:$('repair').checked,write:selectedWrites(),probe:$('probe').checked,
+    link:$('link').checked,images:$('images').checked,accounts:$('accounts').checked,sql:$('sql').checked, extras:$('extras').checked,service:$('sql').checked?$('service').value.trim():'',
     password:$('unlock').value});
 };
 
@@ -292,7 +401,7 @@ $('tabSettings').onclick=()=>{
   $('tabSettings').setAttribute('aria-selected','true');
   text('saved','');
 };
-$('incremental').onchange=formatMode;
+$('incremental').onchange=()=>{formatMode();controls();};
 $('interval').onchange=scheduleMode;
 $('browseStorage').onclick=()=>picker('storage');
 $('settings').onsubmit=async e=>{
