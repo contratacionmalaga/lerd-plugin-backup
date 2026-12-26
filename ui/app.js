@@ -34,6 +34,52 @@ function setOptions(id, names) {
   $(id).replaceChildren(new Option(tr('Todos los proyectos'),''), ...names.map(n=>new Option(n,n)));
   if (names.includes(previous)) $(id).value = previous;
 }
+let expectedSql = [];
+function splitMode() {
+  const split=$('pair').checked;
+  if (split) $('incremental').checked=false;
+  $('incremental').disabled = split || !info.restic;
+  text('make',split ? 'Crear y verificar las dos copias' : 'Crear copia cifrada');
+  formatMode();
+}
+$('pair').onchange=splitMode;
+function pairOptions(projects) {
+  const project=projects[0];
+  const active=$('scope').value && projects.length===1 && project.name===$('scope').value
+    && project.maria && project.sql?.length && !project.missing.length;
+  expectedSql=active ? project.sql.slice() : [];
+  show('pairBox',!!active);
+  $('pair').checked=!!active;
+  splitMode();
+}
+function renderParts(current) {
+  const target=$('pairResults');
+  target.replaceChildren();
+  show('pairResults',!!current?.parts);
+  if (!current?.parts) return;
+  for (const kind of ['codigo','mariadb']) {
+    const row=el('div','','group');
+    const title=kind==='codigo'?tr('Código fuente'):tr('Bases de datos MariaDB');
+    const part=current.parts.find(p=>p.kind===kind);
+    const state=part ? tr('Verificada') : current.state==='error' ? tr('Sin verificar') :
+      current.component!==kind ? tr('Pendiente') : current.phase==='verifying' ? tr('Verificando…') : tr('Preparando…');
+    const line=el('div','','row');
+    line.append(el('strong',title),el('span',state,'lerd-pill '+(part?'ok':'warn')));
+    row.append(line);
+    if (part) {
+      row.append(el('small',part.count+tr(kind==='codigo'?' archivos':' bases')+' · '+size(part.size)+' · SHA-256','lerd-muted'));
+      row.append(el('span',part.path,'lerd-mono'));
+      if (part.databases.length) row.append(el('small',part.databases.join(' · '),'lerd-mono'));
+      if (current.state!=='running') {
+        const actions=el('div','','actions');
+        actions.append(button(tr('Elegir'),()=>selectFile(part.path)));
+        if (part.download) actions.append(button(tr('Descargar copia'),()=>downloadCopy(part.download)));
+        row.append(actions);
+      }
+    }
+    target.append(row);
+  }
+}
 function contents(id, projects) {
   $(id).replaceChildren();
   for (const p of projects) {
@@ -42,7 +88,7 @@ function contents(id, projects) {
     const title = p.extra === 'rustrak' ? 'SQLite' : p.extra === 'openship' ? 'PGlite' :
       p.databases.length ? p.databases.length + ' SQL' : tr('Archivos');
     details.append(el('summary',p.name));
-    details.append(el('p',tr('Código y configuración') + (p.extra ? tr(' · Datos externos') : ''),'lerd-muted'));
+    details.append(el('p',tr(p.component==='mariadb'?'Solo bases de datos MariaDB':'Código y configuración') + (p.extra ? tr(' · Datos externos') : ''),'lerd-muted'));
     if (p.databases.length) details.append(el('p',p.databases.join(' · '),'lerd-mono'));
     if (p.missing.length) details.append(el('p',tr('Ausentes: ') + p.missing.join(', ')));
     row.append(details,el('span',title,'lerd-pill' + (p.missing.length?' warn':'')));
@@ -85,6 +131,7 @@ async function plan() {
   try {
     const data = await api('plan',{site:$('scope').value,testing:$('testing').checked});
     if (current !== revision) return;
+    pairOptions(data.projects);
     contents('sites', data.projects);
     const missing = data.projects.flatMap(p=>p.missing);
     text('absentList',missing.join(', ')); show('absent', missing.length > 0);
@@ -107,7 +154,7 @@ function resetVerification() {
 function renderJob(next) {
   clearTimeout(timer);
   job = next;
-  show('job',!!job); controls();
+  show('job',!!job); renderParts(job); controls();
   if (!job) return;
   const running = job.state === 'running';
   const ok = job.state === 'done';
@@ -117,21 +164,23 @@ function renderJob(next) {
   $('jobState').className = 'lerd-pill ' + (running?'accent':ok?'ok':'bad');
   const omissions = (job.projects || []).flatMap(p=>p.missing);
   text('message',tr(job.message)+(job.linked?.length ? tr(' · Vinculados: ')+job.linked.join(', ') : '')+(omissions.length ? tr(' · Bases omitidas: ')+omissions.join(', ') : '')); show('progress',running);
-  text('resultPath',job.path || ''); show('resultPath', !!job.path);
+  text('resultPath',job.path || ''); show('resultPath', !job.parts && !!job.path);
   const elapsed = Math.max(0, (job.finished || Math.floor(Date.now()/1000))-job.started);
   text('duration', (job.incremental ? tr('Datos nuevos')+' · ' : '') + (job.size ? size(job.size)+' · ' : '') + Math.floor(elapsed/60)+' min '+elapsed%60+
     ' s · ' + (running ? tr('Puedes cambiar de pantalla.') : new Date(job.started*1000).toLocaleString(spanish?'es-ES':'en')));
-  show('useCopy',ok && ['create','portable'].includes(job.action));
-  show('openResult',ok);
+  show('useCopy',ok && !job.parts && ['create','portable'].includes(job.action));
+  show('openResult',ok || (job.state==='error' && !!job.parts?.length));
   show('download',ok && !!job.download);
   show('inactive',ok && (job.projects || []).some(p=>p.inactive));
-  show('transferHelp',ok && !job.download && (job.path || job.file || '').endsWith('.gpg') && job.action!=='restore');
+  show('transferHelp',ok && !job.parts?.[0]?.download && !job.download && (job.path || job.file || '').endsWith('.gpg') && job.action!=='restore');
   const volumes = (job.projects || []).filter(p=>p.extra);
   show('volumes',ok && job.action==='restore' && volumes.length>0);
   text('volumePaths',volumes.map(p=>'.lerd-backup/'+p.name+'/'+p.extra+'/').join(' · '));
   if (running) timer = setTimeout(poll, 1800);
   if (ok && job.action==='verify' && job.file === $('file').value.trim()) {
     verified = job;
+    show('linkBox',!job.projects.some(p=>p.component==='mariadb'));
+    if (job.projects[0]?.component) $('target').value=info.home+'/'+timestamp()+'-'+job.projects[0].component;
     $('sql').checked = $('trusted').checked = false;
     $('linkSites').checked = false;
     contents('verified',job.projects); show('verified',true);
@@ -208,9 +257,10 @@ async function reveal(reveal) {
     if (!result.opened) error(tr('Abre esta carpeta manualmente. ')+result.path);
   } catch(e) { error(e.message); }
 }
-$('download').onclick=async()=>{
-  if (!job?.download || busy()) return;
-  try { error(''); await lerd.download(job.download); }
+$('download').onclick=()=>downloadCopy(job?.download);
+async function downloadCopy(path) {
+  if (!path || busy()) return;
+  try { error(''); await lerd.download(path); }
   catch { error(tr('Descarga no disponible. Abre la carpeta para copiar el archivo.')); }
 };
 $('openCopies').onclick=()=>reveal('copies');
@@ -225,6 +275,7 @@ $('create').onsubmit=e=>{
   if ($('make').disabled) return;
   if ($('pass').value !== $('repeat').value) return error(tr('Las contraseñas no coinciden.'));
   run({action:'create',site:$('scope').value,out:$('out').value,testing:$('testing').checked,incremental:$('incremental').checked,
+    pair:$('pair').checked,expectedSql:$('pair').checked?expectedSql:[],
     missing:$('missing').checked,password:$('pass').value});
 };
 $('restore').onsubmit=e=>{
@@ -364,7 +415,7 @@ function scheduleMode() {
 }
 function formatMode() {
   text('format',$('incremental').checked?'Restic':'GPG · AES-256');
-  text('incNote',!info.restic ? 'Instala Restic 0.17 o superior para habilitar las copias incrementales.' :
+  text('incNote',$('pair').checked ? 'Las dos copias son completas e independientes.' : !info.restic ? 'Instala Restic 0.17 o superior para habilitar las copias incrementales.' :
     $('incremental').checked ? 'Conserva el archivo .lerd-snapshot junto a la carpeta lerd-restic.' : 'Copia completa en un archivo .gpg');
 }
 function loadSettings(pref) {

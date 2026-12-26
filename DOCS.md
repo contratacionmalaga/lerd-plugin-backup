@@ -1,5 +1,16 @@
 # Backup para Lerd · Integración 1.8.0
 
+## Llevar una aplicación a otro equipo
+
+1. En **Crear copia**, selecciona un solo proyecto y comprueba la lista de bases. Para un proyecto con todas sus bases MariaDB disponibles se activa **Separar código fuente y bases de datos MariaDB**. Quedan fuera los proyectos ajenos. El modo de dos archivos requiere una copia completa, sin omisiones ni incrementales.
+2. Detén las escrituras mientras se realiza la copia si necesitas que los datos y el código reflejen el mismo momento. Elige una carpeta y una contraseña larga y exclusiva. Pulsa **Crear y verificar las dos copias**.
+3. Espera a ver **Verificada** en las dos filas. El primer archivo contiene la carpeta del proyecto, incluidos cambios sin confirmar en Git, configuración, archivos ignorados, dependencias locales y archivos .env que pueden contener secretos. El segundo contiene un volcado SQL por base y un inventario. No contiene archivos del proyecto, imágenes de PHP ni el servidor MariaDB. El plugin conserva el primer archivo verificado si la segunda operación falla.
+4. Abre la carpeta. Copia los archivos terminados en `-codigo.tar.gz.gpg` y `-mariadb.tar.gz.gpg` que tengan el mismo identificador. Guarda la contraseña por separado. Ambos archivos utilizan el formato 5 y requieren una versión de Backup que lo admita en destino.
+5. En el otro equipo utiliza el mismo plugin. Coloca los dos archivos dentro de `copies` y elige **Verificar y restaurar** para cada uno. Puedes recuperar cualquiera de los dos sin el otro. Si quieres ambos, importa primero el de MariaDB en un servicio compatible y disponible. Usa una carpeta nueva para cada recuperación. Las bases existentes no se reemplazan. Para recuperar únicamente los volcados, deja desactivada la importación.
+6. Recupera el de código y revisa sus conexiones antes de arrancarlo. La máquina de destino proporciona su propio PHP y su propio MariaDB.
+
+**Qué significa Verificada**. El plugin vuelve a abrir y descifrar cada archivo guardado y contrasta la suma SHA-256 de los archivos y volcados con la calculada al leerlos. Comprueba el inventario antes de exportar, rechaza volcados vacíos y solo da por terminada la pareja si ambos archivos se verifican. La comprobación no ejecuta el SQL ni prueba el arranque de la aplicación. Para confirmar que las bases funcionan, ensaya una importación en un destino vacío.
+
 ## Restauración asistida desde el panel
 
 1. Verifica la copia. Selecciona los proyectos y una carpeta nueva en `restores`.
@@ -36,7 +47,7 @@ La versión 1.5.0 se aceptó en el catálogo en la [PR #47](https://github.com/l
 
 ## Abrir copias de la 1.7.0
 
-El lector admite los formatos 1 a 4. Recupera código, configuración, SQLite y volcados SQL. Comprueba los resúmenes SHA-256 de las imágenes y el número de cuentas sin extraer ni activar esos componentes. Conserva el archivo cifrado. Para importar SQL, prepara previamente un servicio compatible. Este flujo no instala imágenes archivadas, usuarios, permisos ni volúmenes físicos externos.
+El lector admite los formatos 1 a 5. Recupera código, configuración, SQLite y volcados SQL. Comprueba los resúmenes SHA-256 de las imágenes y el número de cuentas sin extraer ni activar esos componentes. Conserva el archivo cifrado. Para importar SQL, prepara previamente un servicio compatible. Este flujo no instala imágenes archivadas, usuarios, permisos ni volúmenes físicos externos.
 
 ## Restauración automática de bases
 

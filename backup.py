@@ -5,6 +5,7 @@ import contextlib
 import datetime
 import getpass
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -50,7 +51,75 @@ def add_bytes(tar, name, obj):
     tar.addfile(member, io.BytesIO(data))
 
 
-def tree(tar, root, arc, work, links):
+def checked_file(tar, source, name, audit):
+    if audit is None:
+        tar.add(source, name, recursive=False)
+        return
+    info = tar.gettarinfo(str(source), name)
+    check(info.isfile(), "Archivo no válido")
+    digest = hashlib.sha256()
+    with source.open("rb") as f:
+        class Reader:
+            def read(self, length):
+                block = f.read(length)
+                digest.update(block)
+                return block
+        tar.addfile(info, Reader())
+    audit[name] = digest.digest()
+
+
+def create_pair(args, plans, progress):
+    """Publish each file only after rereading the encrypted bytes from disk."""
+    name = ident(args.site)
+    check(list(plans) == [name] and not args.allow_missing and not args.incremental,
+          "Selecciona un proyecto sin omisiones ni incrementales.")
+    original = plans[name]
+    rows = original["sql"]
+    check(rows and not original["missing"] and all(row.get("engine") == "mariadb" for row in rows),
+          "Se necesitan todas las bases de MariaDB de un solo proyecto.")
+    check(sql_selection(plans) == args.expected_sql, "Las bases han cambiado. Revisa la selección.")
+    folder = confined(args.out or COPIES, COPIES)
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    key = secret(args, True)
+    batch = datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:12]
+    results = []
+    for kind in ("codigo", "mariadb"):
+        sql = kind == "mariadb"
+        plan = dict(site=dict(name=name) if sql else original["site"], sql=rows if sql else [],
+                    missing=[], extra=None, component=kind, batch=batch)
+        part_plans = {name: plan}
+        dest = folder / f"{name}-{batch}-{kind}.tar.gz.gpg"
+        progress(kind, "writing", results)
+        with tempfile.TemporaryDirectory(dir=folder) as tmp:
+            work = Path(tmp)
+            if sql:
+                current = inventory(name, args.testing)
+                check(not current[name]["missing"] and sql_selection(current) == args.expected_sql,
+                      "Las bases han cambiado. Revisa la selección.")
+                export_sql(part_plans, work)
+            candidate = work / "archive.part"
+            audit = {}
+            with candidate.open("xb") as f:
+                with cipher(key, output=f) as stream:
+                    write_archive(stream, part_plans, work, audit=audit)
+                f.flush()
+                os.fsync(f.fileno())
+            count = len(audit)
+            check(count and (not sql or count == len(rows)), "Contenido incompleto.")
+            progress(kind, "verifying", results)
+            with candidate.open("rb") as f, cipher(key, source=f) as stream:
+                checked, _, _ = extract(stream, None, None, audit=audit)
+            check(not audit and checked == part_plans, "La verificación no coincide con el origen.")
+            # Same filesystem, atomic no-clobber publication. Never overwrite an earlier backup.
+            os.link(candidate, dest)
+            candidate.unlink()
+        results.append(dict(kind=kind, path=str(dest), size=dest.stat().st_size, count=count,
+                            databases=list(args.expected_sql) if sql else []))
+        progress(kind, "verified", results)
+    return results
+
+
+def tree(tar, root, arc, work, links, audit=None):
     def visit(path, key):
         st = path.lstat()
         if stat.S_ISLNK(st.st_mode):
@@ -72,9 +141,9 @@ def tree(tar, root, arc, work, links):
                         with tempfile.TemporaryDirectory(dir=work) as tmp:
                             snap = Path(tmp) / path.name
                             snapshot_sqlite(path, snap)
-                            tar.add(snap, key, recursive=False)
+                            checked_file(tar, snap, key, audit)
                         return
-            tar.add(path, key, recursive=False)
+            checked_file(tar, path, key, audit)
             after = path.stat()
             check((st.st_size, st.st_mtime_ns) == (after.st_size, after.st_mtime_ns),
                   f"El archivo cambió durante la copia: {path}. Detén las escrituras y repite.")
@@ -83,20 +152,21 @@ def tree(tar, root, arc, work, links):
     visit(root, arc)
 
 
-def write_archive(stream, plans, work, raw=False):
+def write_archive(stream, plans, work, raw=False, audit=None):
     wrapper = contextlib.nullcontext(stream) if raw else gzip.GzipFile(fileobj=stream, mode="wb", compresslevel=2)
     with wrapper as compressed, \
             tarfile.open(fileobj=compressed, mode="w|", bufsize=256*1024) as tar:
         tar.dereference = True  # Los enlaces simbólicos se registran aparte.
-        add_bytes(tar, "manifest.json", dict(format=2, projects=plans))
+        add_bytes(tar, "manifest.json", dict(format=5 if audit is not None else 2, projects=plans))
         links = {}
         for name, plan in plans.items():
             dest = f"{META}/{name}"
             site = plan["site"]
-            root = Path(site["path"])
-            check(root.resolve(strict=True) == root, "Site path changed")
-            print("Guardando", name, flush=True)
-            tree(tar, root, name, work, links)
+            if plan.get("component") != "mariadb":
+                root = Path(site["path"])
+                check(root.resolve(strict=True) == root, "Site path changed")
+                print("Guardando", name, flush=True)
+                tree(tar, root, name, work, links, audit)
             add_bytes(tar, dest + "/site.json", site)
             add_bytes(tar, dest + "/inventory.json", plan)
             for kind in ("nginx", "services"):
@@ -105,7 +175,7 @@ def write_archive(stream, plans, work, raw=False):
                     tar.add(directory, dest + "/" + kind)
             for item in plan["sql"]:
                 relative = dump_path(name, item)
-                tar.add(work / relative, relative, recursive=False)
+                checked_file(tar, work / relative, relative, audit)
         add_bytes(tar, "links.json", links)
 
 
@@ -233,7 +303,7 @@ def selected_path(s, selected):
     return parts[0] in selected
 
 
-def extract(stream, stage, site, raw=False):
+def extract(stream, stage, site, raw=False, audit=None):
     wrapper = contextlib.nullcontext(stream) if raw else gzip.GzipFile(fileobj=stream, mode="rb")
     with wrapper as decoded, \
             tarfile.open(fileobj=decoded, mode="r|", bufsize=64*1024, **({"stream": True} if sys.version_info >= (3, 13) else {})) as tar:
@@ -243,12 +313,15 @@ def extract(stream, stage, site, raw=False):
         private_payload = private_members(manifest)
         plans = {ident(k): v for k, v in manifest["projects"].items() if not site or site == k}
         check(plans, "El proyecto no está en la copia.")
-        required = set(plans) | set(private_payload)
+        required = {name for name, p in plans.items() if p.get("component") != "mariadb"} | set(private_payload)
+        db_only = manifest["format"] == 5 and next(iter(plans.values()))["component"] == "mariadb"
+        db_paths = set()
         volume_markers = {}
         for name, plan in plans.items():
             required.add(f"{META}/{name}/site.json")
             for item in plan["sql"]:
                 required.add(dump_path(name, item))
+                db_paths.add(dump_path(name, item))
             extra = plan.get("extra")
             check(extra is None or extra == name and extra in ("openship", "rustrak"),
                   "Volumen externo no reconocido.")
@@ -262,6 +335,16 @@ def extract(stream, stage, site, raw=False):
         while (m := tar.next()) is not None:
             check(m.name not in seen and (m.isfile() or m.isdir()), "Entrada duplicada o no segura")
             seen.add(m.name)
+            if db_only:
+                check(m.isfile() and (m.name in db_paths or m.name in {
+                    "links.json", f"{META}/{name}/site.json", f"{META}/{name}/inventory.json"}),
+                      "El archivo de MariaDB contiene entradas ajenas.")
+            if m.name in db_paths:
+                check(m.isfile() and m.size > 0, "Volcado SQL vacío.")
+            if audit is not None and m.isfile() and (m.name in db_paths or m.name.partition("/")[0] in plans):
+                with tar.extractfile(m) as raw_file:
+                    check(hashlib.file_digest(raw_file, "sha256").digest() == audit.pop(m.name, None),
+                          "La suma SHA-256 no coincide con el origen.")
             if m.name == "links.json":
                 links = load_json(tar, m)
             elif m.name.startswith(PRIVATE):
@@ -284,7 +367,7 @@ def extract(stream, stage, site, raw=False):
                         os.utime(path, (m.mtime, m.mtime))
         while decoded.read(1024*1024):
             pass
-        check(not required and isinstance(links, dict), "Copia incompleta")
+        check(not required and isinstance(links, dict) and (not db_only or not links), "Copia incompleta")
         return plans, links, directories
 
 
@@ -325,6 +408,8 @@ def read_copy(args):
                 directory.chmod(mode)
             linking = getattr(args, "link_sites", False)
             if linking:
+                check(all(p.get("component") != "mariadb" for p in plans.values()),
+                      "Una copia de MariaDB no contiene un proyecto para vincular.")
                 lerd_host.check_links(target, plans, args)
             jobs = import_jobs(plans, stage, args)
             check(not os.path.lexists(target), "El destino apareció durante la restauración.")

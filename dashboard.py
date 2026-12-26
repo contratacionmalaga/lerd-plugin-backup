@@ -89,7 +89,8 @@ def status():
 
 
 def summary(plans):
-    return [dict(name=b.ident(name), inactive=bool(v.get("transfer") or v.get("phpBundle")), databases=[b.dbname(x["database"]) for x in v["sql"]],
+    return [dict(name=b.ident(name), component=v.get("component"), batch=v.get("batch"),
+                 maria=bool(v["sql"]) and all(x.get("engine") == "mariadb" for x in v["sql"]), inactive=bool(v.get("transfer") or v.get("phpBundle")), databases=[b.dbname(x["database"]) for x in v["sql"]],
                  sql=b.sql_selection({name: v}), missing=v.get("missing", []), extra=v.get("extra")) for name, v in plans.items()]
 
 
@@ -112,6 +113,11 @@ def arguments(data):
         args.incremental = data.get("incremental") is True
         args.testing = data.get("testing") is True
         args.allow_missing = data.get("missing") is True
+        args.pair = data.get("pair") is True
+        if args.pair:
+            args.expected_sql = data.get("expectedSql")
+            check(site and not args.allow_missing and not args.incremental and isinstance(args.expected_sql, list)
+                  and args.expected_sql, "Elige un proyecto y revisa sus bases de MariaDB.")
     else:
         args.file = b.confined(data.get("file"), DEFAULT)
         check(args.file.is_file() and args.file.suffix in (".gpg", b.snapshots.SUFFIX), "Selecciona un archivo .gpg o .lerd-snapshot.")
@@ -202,9 +208,17 @@ def worker():
                 job.update(message="Consultando bases de datos…")
                 save(job)
                 plans = b.inventory(args.site, args.testing)
-                path = b.create(args, plans)
-                size = json.loads(path.read_text())["added"] if args.incremental else path.stat().st_size
-                job.update(path=str(path), size=size, incremental=args.incremental)
+                if args.pair:
+                    def progress(kind, phase, results):
+                        job.update(component=kind, phase=phase, parts=list(results))
+                        job["message"] = "Verificando el archivo cifrado…" if phase == "verifying" else "Preparando la copia…"
+                        save(job)
+                    parts = b.create_pair(args, plans, progress)
+                    job.update(path=parts[0]["path"], size=sum(part["size"] for part in parts))
+                else:
+                    path = b.create(args, plans)
+                    size = json.loads(path.read_text())["added"] if args.incremental else path.stat().st_size
+                    job.update(path=str(path), size=size, incremental=args.incremental)
             elif args.action == "portable":
                 job.update(message="Preparando y verificando la copia portátil…")
                 save(job)
@@ -231,6 +245,8 @@ def worker():
                                          "portable": "Copia portátil verificada",
                                          "restore": ("Archivos y bases restaurados" if job.get("imported")
                                                      else "Restauración completada")}[args.action])
+        if job.get("parts"):
+            job["message"] = "Código y MariaDB verificados por separado."
         if args.action == "restore" and any(p["extra"] for p in job["projects"]):
             job["message"] = ("Archivos y bases restaurados. Volúmenes sin activar." if args.import_db
                               else "Archivos restaurados. Volúmenes sin activar.")
@@ -329,7 +345,8 @@ def reveal(which):
         folder = b.confined(DEFAULT, DEFAULT)
     else:
         job = status()
-        check(job and job["state"] == "done", "La operación aún no ha terminado.")
+        check(job and (job["state"] == "done" or (job.get("parts") and job["state"] == "error")),
+              "La operación aún no ha terminado.")
         action = job["action"]
         if which == "volumes":
             check(action == "restore" and any(p.get("extra") for p in job.get("projects", [])),
@@ -339,7 +356,8 @@ def reveal(which):
             folder = b.confined(job["path"], b.RESTORES)
         else:
             check(which == "result" and action in ("create", "verify", "portable"), "Carpeta no válida.")
-            file = b.confined(job["file"] if action == "verify" else job["path"], DEFAULT)
+            path = job["parts"][0]["path"] if job.get("parts") else job.get("path")
+            file = b.confined(job["file"] if action == "verify" else path, DEFAULT)
             check(file.is_file(), "No se encuentra la copia.")
             folder = file.parent
     check(folder.is_dir(), "No se encuentra la carpeta.")
@@ -354,7 +372,12 @@ def api(op, data):
     if op in ("state", "status"):
         current = status()
         if current:
-            current["download"] = lerd_api.download_path(current)
+            if current.get("parts"):
+                if current["state"] != "running":
+                    for part in current["parts"]:
+                        part["download"] = lerd_api.download_path(dict(state="done", action="create", path=part["path"]))
+            else:
+                current["download"] = lerd_api.download_path(current)
     if op == "state":
         return dict(job=current, home=str(b.RESTORES), default=preferences()["out"], prefs=preferences(), restic=bool(shutil.which("restic")), cli=str(DEFAULT),
                     recent=recent(),

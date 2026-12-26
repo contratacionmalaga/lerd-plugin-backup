@@ -6,6 +6,14 @@ Create an encrypted backup of one registered project or all your sites. Verify t
 
 ![Backup dashboard with sample sites and the incremental option enabled](docs/panel.png)
 
+## Two verified backups for one application
+
+Choose one project with a complete MariaDB inventory. The dashboard defaults to two independent, full GnuPG archives using one passphrase and a shared batch identifier. The code archive includes the site tree, configuration and ignored files, including secrets. The database archive contains one SQL dump per selected database and minimal metadata. There are no PHP runtime or MariaDB server images. Incremental snapshots and backups with missing databases cannot use this mode. The existing combined workflow remains available.
+
+Each archive is read back from disk through authenticated decryption, checked for required entries and compared against the in-memory SHA-256 digests of the files read during creation. Empty dumps and changes to the planned SQL selection abort the operation. The verified source archive remains available if the database export fails. Quiesce writes for cross-database consistency. Verification is separate from testing a real database import.
+
+Use a format 5 capable build on both machines. Transfer the two matching files ending in `-codigo.tar.gz.gpg` and `-mariadb.tar.gz.gpg`. Restore independently to new folders. For a full recovery, import the database archive into a compatible local MariaDB service, then restore the application and check its connection settings before linking.
+
 ## Restore through Lerd
 
 Use an isolated profile for this integration branch. Its manifest retains the previous development identifier until release qualification. Do not distribute it as stable.
@@ -68,7 +76,7 @@ For a completed encrypted archive under `copies/`, the plugin checks local avail
 4. To change computers, copy the encrypted archive yourself to the destination plugin's `copies/` folder. For a Restic snapshot, create a portable file as described below, or transfer all markers and the complete `lerd-restic/` directory together. Keep the password separate. Use only trusted backups.
 5. Verify the copy on the destination, select a site or all sites and choose a new folder under `restores/`. If you skipped linking, review the configuration and move the projects to your workspace before linking them yourself. SQL dumps remain available under `.lerd-backup/<site>/sql/` whether you import them automatically or manually. SQLite files are already in the project.
 
-The reader accepts formats 1–4. For a full 1.7.0 archive, it checks image digests and account record counts in memory. It does not install or extract those private payloads. Keep the original encrypted archive. Provision credentials separately and prepare services if the official preset is unavailable. Legacy external data remains staged as files. The catalog edition has separate job state and schedule preferences.
+The reader accepts formats 1–5. For a full 1.7.0 archive, it checks image digests and account record counts in memory. It does not install or extract those private payloads. Keep the original encrypted archive. Provision credentials separately and prepare services if the official preset is unavailable. Legacy external data remains staged as files. The catalog edition has separate job state and schedule preferences.
 
 ## Moving one snapshot to another machine
 

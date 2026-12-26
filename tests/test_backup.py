@@ -445,6 +445,14 @@ Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
             result = job("portable", file=incremental["path"], whole=True)
             self.assertTrue(result["path"].endswith(".tar.gz.gpg"))
             self.assertEqual(job("verify", file=result["path"])["projects"][0]["name"], "sample")
+        args, _ = self.pair_fixture()
+        pair = job("create", site="sample", out=state["default"], pair=True, expectedSql=args.expected_sql)
+        self.assertEqual([x["kind"] for x in pair["parts"]], ["codigo", "mariadb"])
+        self.assertEqual(pair["parts"][1]["count"], 9)
+        self.assertEqual(pair["parts"][1]["databases"], args.expected_sql)
+        for part in pair["parts"]:
+            result = job("verify", file=part["path"])
+            self.assertEqual(result["projects"][0]["component"], part["kind"])
         volume = self.legacy_volume("openship", "openship", "data/PG_VERSION", b"16\n")
         result = job("restore", file=str(volume), to="legacy", confirmed=True)
         self.assertIn("sin activar", result["message"])
@@ -635,6 +643,66 @@ Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
         with self.assertRaisesRegex(ValueError, "conexiones"):
             backup.read_copy(dashboard.arguments(data))
         self.assertFalse(self.posts)
+
+    def pair_fixture(self):
+        names = ["sales_" + str(i) for i in range(9)]
+        self.engines.append(dict(service="mariadb-131", status="active", dump_format="sql",
+                                 supports_create=True, supports_import=True, databases=[dict(name=n) for n in names]))
+        self.sites[0]["databases"] = [dict(service="mariadb-131", database=n) for n in names]
+        plans = backup.inventory("sample")
+        params = dict(action="create", site="sample", out=str(self.copies), password=self.key.read_text(),
+                      pair=True, expectedSql=backup.sql_selection(plans))
+        return dashboard.arguments(params), plans
+
+    def test_pair_nine_separate_and_recoverable(self):
+        args, plans = self.pair_fixture()
+        results = backup.create_pair(args, plans, lambda *_: None)
+        code, sql = [Path(p["path"]) for p in results]
+        self.assertEqual(results[1]["count"], 9)
+        self.assertEqual(code.name.split("-codigo.")[0], sql.name.split("-mariadb.")[0])
+        self.cli("verify", code)
+        self.cli("verify", sql)
+        self.cli("restore", code, "--to", "code")
+        project = self.output / "code/sample"
+        self.assertEqual((project/"draft.txt").read_text(), "work in progress")
+        self.assertTrue((project/".env").is_file())
+        self.assertFalse((project.parent/".lerd-backup/sample/sql").exists())
+        self.engines[0]["databases"] = []
+        self.cli("restore", sql, "--to", "db", "--import-db")
+        self.assertFalse((self.output/"db/sample").exists())
+        self.assertEqual(len(self.posts), 18)
+        for i in range(9):
+            dump = self.output / f"db/.lerd-backup/sample/sql/mariadb-131/sales_{i}.sql"
+            self.assertEqual(dump.read_text(), f"-- mariadb-131/sales_{i}")
+
+    def test_pair_rejects_inventory_change_and_omissions(self):
+        args, plans = self.pair_fixture()
+        for attr, value in [("expected_sql", []), ("incremental", True), ("allow_missing", True)]:
+            with patch.object(args, attr, value), self.assertRaises(ValueError):
+                backup.create_pair(args, plans, lambda *_: None)
+        plans["sample"]["missing"] = ["mariadb-131/unavailable"]
+        with self.assertRaises(ValueError):
+            backup.create_pair(args, plans, lambda *_: None)
+        self.assertFalse(list(self.copies.glob("*.gpg")))
+
+    def test_pair_preserves_code_on_export_failure(self):
+        args, plans = self.pair_fixture()
+        events = []
+        with patch("backup.export_sql", side_effect=ValueError("SQL failed")), self.assertRaises(ValueError):
+            backup.create_pair(args, plans, lambda kind, phase, data: events.append((kind,phase,len(data))))
+        self.assertEqual(events[-1], ("mariadb", "writing", 1))
+        self.assertEqual(len(list(self.copies.glob("*.gpg"))), 1)
+        self.cli("verify", next(self.copies.glob("*-codigo.tar.gz.gpg")))
+
+    def test_pair_fails_on_source_digest_mismatch(self):
+        args, plans = self.pair_fixture()
+        real = backup.write_archive
+        def damaged(*a, **kw):
+            real(*a, **kw)
+            kw["audit"]["sample/draft.txt"] = bytes(32)
+        with patch("backup.write_archive", side_effect=damaged), self.assertRaisesRegex(ValueError, "SHA-256"):
+            backup.create_pair(args, plans, lambda *_: None)
+        self.assertFalse(list(self.copies.glob("*.gpg")))
 
     def test_dashboard_trust_and_selection(self):
         archive = self.sql_fixture()

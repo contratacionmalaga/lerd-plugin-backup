@@ -37,7 +37,7 @@ details summary{cursor:pointer}details p{margin:7px 0}
 <section id="job" hidden class="lerd-card section" aria-live="polite">
 <div class="row"><strong id="jobTitle"></strong><span id="jobState" class="lerd-pill"></span></div>
 <progress id="progress" aria-label="Operación en curso"></progress>
-<p id="message"></p><p id="resultPath" class="lerd-mono"></p>
+<p id="message"></p><div class="stack" id="pairResults" hidden></div><p id="resultPath" class="lerd-mono"></p>
 <div class="row"><small class="lerd-muted" id="duration"></small><div class="actions">
 <button type="button" id="download" hidden>Descargar copia</button>
 <button type="button" id="openResult" hidden>Abrir carpeta</button>
@@ -67,6 +67,10 @@ details summary{cursor:pointer}details p{margin:7px 0}
 <section class="lerd-card section">
 <h3>Destino y cifrado</h3>
 <div class="group"><label for="out">Guardar en</label><div class="line"><input id="out" required spellcheck="false"><button type="button" id="chooseOut">Explorar</button></div><small class="lerd-muted">Elige la carpeta copies del plugin o una subcarpeta. Se creará si no existe.</small></div>
+<div class="group" id="pairBox" hidden>
+<label class="check"><input type="checkbox" id="pair"> Separar código fuente y bases de datos MariaDB</label>
+<small class="lerd-muted">Dos archivos cifrados con la misma contraseña. El primero incluye el proyecto y su configuración. El segundo contiene un volcado SQL por base. Se vuelven a leer y verificar antes de guardarlos.</small>
+</div>
 <label class="check"><input type="checkbox" id="incremental"> Incremental con Restic</label><small id="incNote" class="lerd-muted"></small>
 <label class="group">Contraseña de la copia<input id="pass" type="password" minlength="12" maxlength="1024" autocomplete="new-password" required placeholder="Mínimo 12 caracteres"></label>
 <label class="group">Repetir contraseña<input id="repeat" type="password" required autocomplete="new-password"></label>
@@ -96,9 +100,9 @@ details summary{cursor:pointer}details p{margin:7px 0}
 <label class="group">Proyecto de la copia<select id="which"><option value="">Todos los proyectos</option></select></label>
 <div class="group"><label for="target">Carpeta local nueva</label><div class="line"><input id="target" spellcheck="false"><button id="chooseTarget" type="button">Explorar</button></div><small class="lerd-muted">Elige una carpeta nueva dentro de restores. Se conservarán los proyectos originales.</small></div>
 <small id="volumeWarning" class="lerd-muted" hidden>Los volúmenes se extraerán a .lerd-backup sin activar servicios.</small>
-<label class="check"><input type="checkbox" id="linkSites"> Vincular proyectos en Lerd al finalizar</label>
+<div id="linkBox" class="group"><label class="check"><input type="checkbox" id="linkSites"> Vincular proyectos en Lerd al finalizar</label>
 <small class="lerd-muted">Lerd usará la carpeta restaurada como ubicación permanente. No borres los datos del plugin mientras estos proyectos estén vinculados.</small>
-<div id="sqlOptions" class="group" hidden>
+</div><div id="sqlOptions" class="group" hidden>
 <label class="check" id="autoOption"><input type="checkbox" id="sql"> Restaurar las bases SQL automáticamente</label>
 <label class="group" id="serviceOption" hidden>Servicio SQL de destino<select id="service"></select></label>
 <small class="lerd-muted" id="mariaHint" hidden>Al revisar, Lerd puede consultar el registro de imágenes para estimar la descarga. La instalación requiere tu confirmación.</small>

@@ -11,7 +11,7 @@ HEX = re.compile(r"[a-f0-9]{64}")
 
 def private_members(manifest):
     version = manifest["format"]
-    check(type(version) is int and version in (1, 2, 3, 4), "Formato incompatible")
+    check(type(version) is int and version in (1, 2, 3, 4, 5), "Formato incompatible")
     expected = {}
 
     def image(meta):
@@ -22,6 +22,17 @@ def private_members(manifest):
 
     for name, plan in manifest["projects"].items():
         ident(name)
+        if version == 5:
+            kind = plan.get("component")
+            check(len(manifest["projects"]) == 1 and kind in ("codigo", "mariadb")
+                  and plan["site"]["name"] == name and not plan.get("extra")
+                  and not plan.get("missing") and "transfer" not in plan
+                  and re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{12}", plan.get("batch", ""))
+                  and isinstance(plan["sql"], list) and bool(plan["sql"]) == (kind == "mariadb")
+                  and all(row.get("engine") == "mariadb" for row in plan["sql"]),
+                  "Contenido de la copia separada no válido.")
+        else:
+            check("component" not in plan, "Formato de copia incorrecto.")
         check("_accounts" not in plan and (version >= 3 or "transfer" not in plan)
               and (version == 4 or "phpBundle" not in plan), "Metadatos incompatibles")
         if "phpBundle" in plan:
