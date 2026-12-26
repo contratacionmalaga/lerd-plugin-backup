@@ -654,6 +654,17 @@ Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
                       pair=True, expectedSql=backup.sql_selection(plans))
         return dashboard.arguments(params), plans
 
+    def test_ownership_rewrite_does_not_hide_sql_failures(self):
+        from sql_restore import check_report
+        note = {"message": "DEFINER clauses naming users the local engine does not have", "count": 4}
+        self.assertEqual(check_report({"ok": True, "skipped": [note]}), 4)
+        self.assertEqual(check_report({"ok": True}), 0)
+        for override in [{"ok":False}, {"errors":1}, {"omitted":1}, {"issues":["failed"]},
+                         {"skipped":[note, {"message":"unrecognized", "count":1}]},
+                         {"skipped":[dict(note, count=False)]}, {"skipped":"unrecognized"}]:
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                check_report({"ok":True, "skipped":[note], **override})
+
     def test_pair_nine_separate_and_recoverable(self):
         args, plans = self.pair_fixture()
         results = backup.create_pair(args, plans, lambda *_: None)

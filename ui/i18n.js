@@ -1,5 +1,6 @@
 'use strict';
 const english = {
+  ' · Cláusulas DEFINER de origen retiradas por Lerd: ':' · Source DEFINER clauses removed by Lerd: ',
   "Código fuente": "Source code",
   "Bases de datos MariaDB": "MariaDB databases",
   "Verificada": "Verified",
@@ -20,7 +21,6 @@ const english = {
   "Las bases han cambiado. Revisa la selección.": "The database list changed. Review your selection.",
   'Al revisar, Lerd puede consultar el registro de imágenes para estimar la descarga. La instalación requiere tu confirmación.':'When reviewing, Lerd may check the image registry for the download size. Installation requires your confirmation.',
   'Elige una versión oficial de MariaDB para instalarla o recupera solo los archivos.':'Select an official MariaDB version to install or recover files only.',
-  "Integración 1.8.0 · En pruebas": "Integration 1.8.0 · Testing",
   "Vincular proyectos en Lerd al finalizar": "Link projects in Lerd after restoring",
   "Lerd usará la carpeta restaurada como ubicación permanente. No borres los datos del plugin mientras estos proyectos estén vinculados.": "The restore folder will be the permanent site location. Keep plugin data while these sites are linked.",
   "Autorizo a Lerd a descargar la imagen si hace falta, instalar MariaDB e iniciar el servicio. Puede preparar bases para proyectos ya vinculados.": "I authorize Lerd to download the image if needed, install MariaDB and start the service. It may provision databases for previously linked projects.",

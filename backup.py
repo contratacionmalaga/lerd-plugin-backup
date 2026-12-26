@@ -418,7 +418,7 @@ def read_copy(args):
             print("Archivos restaurados:", target, flush=True)
             print("Configuración y datos:", target / META, flush=True)
             if jobs:
-                sql_restore.restore([(svc, db, target / path.relative_to(stage)) for svc, db, path in jobs])
+                args.definers = sql_restore.restore([(svc, db, target / path.relative_to(stage)) for svc, db, path in jobs])
             if linking:
                 args.linked = lerd_host.link(target, plans)
     return plans

@@ -1,8 +1,8 @@
-# Backup for Lerd
+# Backup for Lerd 1.8.0
 
 Create an encrypted backup of one registered project or all your sites. Verify the archive and recover one or more projects into a new directory. This is a community plugin under the [MIT license](LICENSE).
 
-[Guía en español](DOCS.md) · [Catalog branch tests](https://github.com/contratacionmalaga/lerd-plugin-backup/actions?query=branch%3Acatalog)
+[Guía en español](DOCS.md) · [Release 1.8.0](https://github.com/contratacionmalaga/lerd-plugin-backup/releases/tag/v1.8.0)
 
 ![Backup dashboard with sample sites and the incremental option enabled](docs/panel.png)
 
@@ -16,14 +16,12 @@ Use a format 5 capable build on both machines. Transfer the two matching files e
 
 ## Restore through Lerd
 
-Use an isolated profile for this integration branch. Its manifest retains the previous development identifier until release qualification. Do not distribute it as stable.
-
 After verification, select a project, choose a **new** directory inside restores and enable only the actions you want. The options start off. Review the exact list, use trusted backups and keep the original encrypted file.
 
 1. For a MariaDB-only selection, the target list includes absent versions of the official MariaDB preset available to Lerd. An exact match can be selected automatically. Choose another version manually if necessary. Reviewing a new service asks Lerd for its image and download size. Confirm installation separately. The plugin checks the preset again before asking Lerd to install it. Lerd may provision resources for already linked sites. The plugin rechecks SQL targets after installation. An error can leave the new service installed.
 2. SQL import asks for a separate confirmation and refuses occupied database names. If a target service has a different name, check your connection settings in Lerd before linking. No account or grant is inferred from a dump.
 3. **Link projects in Lerd after restoring** asks Lerd to run its link wizard with consent. The wizard can run project-defined commands, build a custom PHP runtime from a trusted project recipe, download dependencies and start services. Check the code before approving. The plugin checks known site names and domains before installing or importing. Linking starts after files and any chosen imports are complete. A failed link preserves restored files, completed imports and any earlier links. Check Sites before retrying. Linked projects use their permanent location under restores. Keep plugin data while they are linked. The plugin can back them up again.
-4. Capturing or replaying private container images, administrative credentials, grants or undeclared service volumes is outside this integration. The wizard cannot reproduce a missing custom image from archived image bytes.
+4. Capturing or replaying private container images, administrative credentials, grants or undeclared service volumes is outside the scope of this release. The wizard cannot reproduce a missing custom image from archived image bytes.
 
 ### Additional API operations and network access
 
@@ -33,7 +31,9 @@ With the local token the backend uses GET `/api/services/presets` for MariaDB op
 
 Use Lerd 2.0.2 or later with the dashboard API running, Python 3.11+ and GnuPG on Linux or macOS. On Windows, install dependencies inside the WSL distribution running Lerd. Restic 0.17+ is optional for incremental backups. Lerd handles its own database services.
 
-Test this branch in a separate Lerd profile with executable permissions intact. Select the directory containing `plugin.yaml` in **Plugins → Install from a folder or git**. Use disposable databases. Keep the existing installation and its schedules unchanged.
+Download `lerd-plugin-backup-1.8.0.tar.gz` from the [release](https://github.com/contratacionmalaga/lerd-plugin-backup/releases/tag/v1.8.0). Extract the archive on Linux or WSL with executable permissions intact. Select the `backup` directory containing `plugin.yaml` in **Plugins → Install from a folder or git**. Confirm that both computers show **Backup 1.8.0**. The default branch and catalog may offer older versions.
+
+When upgrading from 1.2.0, retain earlier files and passwords. The new version uses private storage. Copy old archives into `copies/` to recover them. Review schedules and opt in again. No old archive is moved and no previous schedule is activated automatically.
 
 ## What it adds to Lerd
 
@@ -92,9 +92,9 @@ Click **Open folder** and copy the resulting file to the external drive in the f
 
 After verification, select **Restore SQL databases automatically** for a trusted backup. Check each destination shown in the confirmation dialog. Choose the original services or one compatible active target. The API must list the service and its databases, declare SQL dumps and support both creation and import. A service shown under Services alone is insufficient. If those capabilities are missing the dashboard offers file recovery and retains the dumps for manual use. A custom service may need its official family preset available in Lerd before database operations work.
 
-Backup verifies the encrypted archive again and checks the whole selected set for conflicts before creating any databases. It requests a new database for each distinct destination, skips duplicate references to a shared source and stops on a refused creation, transfer failure or partial import report. There is no automatic drop, fresh import or retry. SQL is executable and may perform privileged operations in the service. Only import dumps you trust. A failure can leave completed or partially populated databases. Keep the recovered files and inspect the server before retrying.
+Backup verifies the encrypted archive again and checks the whole selected set for conflicts before creating any databases. It requests a new database for each distinct destination, skips duplicate references to a shared source and stops on a refused creation, transfer failure or partial import report. If Lerd reports only the removal of source DEFINER clauses, Backup displays their count and continues. Review the destination privileges for affected views, triggers, routines and events. Other skipped statements and import errors stop the job. There is no automatic drop, fresh import or retry. SQL is executable and may perform privileged operations in the service. Only import dumps you trust. A failure can leave completed or partially populated databases. Keep the recovered files and inspect the server before retrying.
 
-This integration does not write to arbitrary external drives, capture external OpenShip or Rustrak volumes, or reactivate those volumes. Previous volume backups can be extracted for manual recovery. Copy archives with your file manager. The [Lerd download bridge](https://github.com/lerd-env/lerd/pull/3168) lets the browser choose the destination on supported versions. Activating a service volume requires host support for that service ([Lerd #3147](https://github.com/lerd-env/lerd/issues/3147)).
+Backup does not write to arbitrary external drives, capture external OpenShip or Rustrak volumes, or reactivate those volumes. Previous volume backups can be extracted for manual recovery. Copy archives with your file manager. The [Lerd download bridge](https://github.com/lerd-env/lerd/pull/3168) lets the browser choose the destination on supported versions. Activating a service volume requires host support for that service ([Lerd #3147](https://github.com/lerd-env/lerd/issues/3147)).
 
 ## Command examples
 

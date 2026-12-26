@@ -163,7 +163,7 @@ function renderJob(next) {
   text('jobState',running?tr('En curso'):ok?tr('Completada'):tr('No completada'));
   $('jobState').className = 'lerd-pill ' + (running?'accent':ok?'ok':'bad');
   const omissions = (job.projects || []).flatMap(p=>p.missing);
-  text('message',tr(job.message)+(job.linked?.length ? tr(' · Vinculados: ')+job.linked.join(', ') : '')+(omissions.length ? tr(' · Bases omitidas: ')+omissions.join(', ') : '')); show('progress',running);
+  text('message',tr(job.message)+(job.definers ? tr(' · Cláusulas DEFINER de origen retiradas por Lerd: ')+job.definers : '')+(job.linked?.length ? tr(' · Vinculados: ')+job.linked.join(', ') : '')+(omissions.length ? tr(' · Bases omitidas: ')+omissions.join(', ') : '')); show('progress',running);
   text('resultPath',job.path || ''); show('resultPath', !job.parts && !!job.path);
   const elapsed = Math.max(0, (job.finished || Math.floor(Date.now()/1000))-job.started);
   text('duration', (job.incremental ? tr('Datos nuevos')+' · ' : '') + (job.size ? size(job.size)+' · ' : '') + Math.floor(elapsed/60)+' min '+elapsed%60+

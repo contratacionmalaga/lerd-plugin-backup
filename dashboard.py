@@ -229,7 +229,8 @@ def worker():
                 save(job)
                 plans = b.read_copy(args)
                 if args.action == "restore":
-                    job.update(path=str(args.to), imported=args.import_db, linked=getattr(args, "linked", []))
+                    job.update(path=str(args.to), imported=args.import_db, linked=getattr(args, "linked", []),
+                               definers=getattr(args, "definers", 0))
                 elif any(plan["sql"] for plan in plans.values()):
                     try:
                         job["targets"] = sorted(sql_restore.available())

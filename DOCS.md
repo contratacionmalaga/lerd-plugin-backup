@@ -1,4 +1,4 @@
-# Backup para Lerd · Integración 1.8.0
+# Backup para Lerd · 1.8.0
 
 ## Llevar una aplicación a otro equipo
 
@@ -20,13 +20,15 @@
 5. Con **Vincular proyectos en Lerd al finalizar**, el asistente de Lerd puede ejecutar comandos del proyecto, descargar dependencias, construir imágenes a partir de sus archivos e iniciar servicios. Confirma únicamente código de confianza. La carpeta de recuperación se convierte en la ubicación permanente del proyecto. Conserva los datos del plugin mientras esté vinculado.
 6. Si una vinculación falla, se conservan los archivos, las bases importadas y los proyectos ya vinculados. Revisa Sitios antes de reintentar. No vuelvas a importar una base que ya existe.
 
-La versión de integración conserva el identificador de desarrollo anterior y todavía no es una entrega estable.
+Si Lerd retira cláusulas DEFINER al importar objetos MariaDB, el panel muestra cuántas. Revisa la identidad y los privilegios de ejecución de vistas, eventos, rutinas y disparadores en destino. Si el servidor comunica errores, omite instrucciones o devuelve otro aviso de importación incompleta, la restauración se detiene.
 
 ## Preparación
 
 Necesitas Lerd 2.0.2 o posterior con su API local activa, Python 3.11 o posterior y GnuPG. Para copias incrementales instala también Restic 0.17 o posterior. En Windows, instala las herramientas en la distribución WSL de Lerd.
 
-La versión 1.5.0 se aceptó en el catálogo en la [PR #47](https://github.com/lerd-env/plugins/pull/47). Usa un perfil aislado con bases desechables para probar la carpeta que contiene `plugin.yaml`. Conserva la instalación actual y sus ajustes.
+Descarga el paquete `lerd-plugin-backup-1.8.0.tar.gz` de la [versión 1.8.0](https://github.com/contratacionmalaga/lerd-plugin-backup/releases/tag/v1.8.0). Extrae la carpeta `backup` en Linux o WSL conservando los permisos y elige la que contiene `plugin.yaml` en **Plugins → Install from a folder or git**. Verifica que el panel muestre **Backup 1.8.0** en ambos equipos. El catálogo y la rama principal pueden ofrecer otra versión.
+
+Si vienes de la versión 1.2.0, conserva tus archivos anteriores y la contraseña. Esta versión guarda las copias en la carpeta privada `copies` indicada en el panel. Para recuperar un archivo anterior compatible, cópialo allí. Revisa las preferencias y vuelve a autorizar las tareas programadas que necesites. La actualización no traslada las copias ni activa horarios anteriores.
 
 ## Crear una copia
 
