@@ -1,6 +1,6 @@
 api_version: 1
 name: backup
-lerd: ">=2.0"
+lerd: ">=2.0.2"
 platforms: [linux, macos]
 version: 1.8.0-dev.2
 description: Encrypted project backups and selective restores for Linux, WSL and macOS

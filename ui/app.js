@@ -59,18 +59,20 @@ function controls() {
   $('portable').disabled = !!busy() || !verified;
   show('transfer',!!verified?.file?.endsWith('.lerd-snapshot'));
   show('volumeWarning',(verified?.projects || []).some(p=>p.extra && (!$('which').value || $('which').value===p.name)));
-  $('apply').disabled = !!busy() || ($('sql').checked && !$('trusted').checked);
+  $('apply').disabled = !!busy() || !accepted();
   $('refresh').disabled = sending;
   for (const field of $('options').querySelectorAll('input,button,select')) field.disabled = !!busy() || !verified;
   show('hint', !verified);
   const items = selectedSql();
-  const targets = verified?.targets || [];
-  const allowed = items.length>0 && targets.length>0;
+  const targets = Array.from($('service').options).slice(1);
+  const allowed = !!verified && items.length>0 && targets.length>0;
   if (!allowed) $('sql').checked=false;
   show('sqlOptions',items.length>0);
   show('autoOption',allowed);
   show('serviceOption',$('sql').checked);
-  text('restoreNote',!targets.length ?
+  show('mariaHint',!!preset());
+  text('restoreNote',!verified?.targets?.length && targets.length ?
+    'Elige una versión oficial de MariaDB para instalarla o recupera solo los archivos.' : !targets.length ?
     'Lerd no ofrece servicios SQL activos con creación e importación. Los volcados se extraerán a .lerd-backup.' :
     $('sql').checked ? 'Solo se crearán bases nuevas. Si alguna ya existe, se cancelará la restauración.' :
     'Los volcados SQL se guardarán en .lerd-backup para importarlos desde Lerd.');
@@ -114,7 +116,7 @@ function renderJob(next) {
   text('jobState',running?tr('En curso'):ok?tr('Completada'):tr('No completada'));
   $('jobState').className = 'lerd-pill ' + (running?'accent':ok?'ok':'bad');
   const omissions = (job.projects || []).flatMap(p=>p.missing);
-  text('message',tr(job.message)+(omissions.length ? tr(' · Bases omitidas: ')+omissions.join(', ') : '')); show('progress',running);
+  text('message',tr(job.message)+(job.linked?.length ? tr(' · Vinculados: ')+job.linked.join(', ') : '')+(omissions.length ? tr(' · Bases omitidas: ')+omissions.join(', ') : '')); show('progress',running);
   text('resultPath',job.path || ''); show('resultPath', !!job.path);
   const elapsed = Math.max(0, (job.finished || Math.floor(Date.now()/1000))-job.started);
   text('duration', (job.incremental ? tr('Datos nuevos')+' · ' : '') + (job.size ? size(job.size)+' · ' : '') + Math.floor(elapsed/60)+' min '+elapsed%60+
@@ -131,10 +133,9 @@ function renderJob(next) {
   if (ok && job.action==='verify' && job.file === $('file').value.trim()) {
     verified = job;
     $('sql').checked = $('trusted').checked = false;
-    const targets=job.targets || [];
-    $('service').replaceChildren(new Option(tr('Servicios originales'),''), ...targets.map(s=>new Option(s,s)));
+    $('linkSites').checked = false;
     contents('verified',job.projects); show('verified',true);
-    setOptions('which',job.projects.map(p=>p.name)); controls();
+    setOptions('which',job.projects.map(p=>p.name)); services(); controls();
   }
 }
 async function poll() {
@@ -197,7 +198,7 @@ $('tabRestore').onclick=()=>tabs(true);
 $('refresh').onclick=init;
 $('scope').onchange=$('testing').onchange=plan;
 $('missing').onchange=$('sql').onchange=$('trusted').onchange=controls;
-$('which').onchange=()=>{ $('sql').checked=false; controls(); };
+$('which').onchange=()=>{ $('sql').checked=$('linkSites').checked=false; services(); controls(); };
 $('file').oninput=resetVerification;
 $('useCopy').onclick=()=>selectFile(job.path);
 async function reveal(reveal) {
@@ -230,19 +231,62 @@ $('restore').onsubmit=e=>{
   e.preventDefault(); resetVerification();
   run({action:'verify',file:$('file').value,password:$('unlock').value});
 };
-$('beginRestore').onclick=()=>{
-  if (!verified || !$('restore').reportValidity()) return;
+const chosenSites = () => (verified?.projects || [])
+  .filter(p=>!$('which').value || p.name===$('which').value).map(p=>p.name);
+let approvedImage = null;
+const preset = () => $('sql').checked && $('service').value.startsWith('new:')
+  ? verified?.maria?.find(p=>p.tag===$('service').value.slice(4)) : null;
+const accepted = () => (!$('sql').checked || $('trusted').checked)
+  && (!$('linkSites').checked || $('trustedCode').checked)
+  && (!preset() || (approvedImage && $('allowInstall').checked));
+function services() {
+  const values = [new Option(tr('Servicios originales'),'')];
+  for (const name of verified?.targets || []) values.push(new Option(name,name));
+  const items = selectedSql();
+  if (items.length && items.every(pair=>/^mariadb(?:-|\/)/.test(pair))) {
+    for (const p of verified?.maria || [])
+      values.push(new Option(tr('Instalar MariaDB ') + p.tag + ' · ' + p.name, 'new:'+p.tag));
+  }
+  $('service').replaceChildren(...values);
+  const exact = (verified?.maria || []).find(p=>items.length && items.every(pair=>pair.split('/')[0]===p.name));
+  if (exact) $('service').value='new:'+exact.tag;
+}
+$('service').onchange = controls;
+$('trustedCode').onchange = $('allowInstall').onchange = $('linkSites').onchange = controls;
+$('beginRestore').onclick=async()=>{
+  if (!verified || busy() || !$('restore').reportValidity()) return;
+  if (verified.file !== $('file').value.trim()) return error(tr('Verifica el archivo seleccionado.'));
   if (!$('target').value.trim()) return error(tr('Escribe una carpeta de destino nueva.'));
-  text('confirmText',tr('Se recuperará el contenido de ') + ($('which').value || tr('todos los proyectos')) + tr(' en'));
-  text('confirmPath',$('target').value);
-  const sql=$('sql').checked, target=$('service').value;
+  const sql=$('sql').checked, choice=preset(), target=choice?.name || $('service').value;
   const destinations=selectedSql().map(pair=>target ? target+'/'+pair.split('/')[1] : pair);
-  if (sql && destinations.some(pair=>!verified.targets.includes(pair.split('/')[0]))) {
+  if (sql && !choice && destinations.some(pair=>!verified.targets.includes(pair.split('/')[0]))) {
     return error(tr('El servicio original no está disponible. Elige otro compatible o desactiva la importación.'));
   }
+  const changed=sql && target && selectedSql().some(pair=>pair.split('/')[0]!==target);
+  if (changed && $('linkSites').checked) return error(tr('El servicio ha cambiado. Revisa las conexiones antes de vincular el proyecto.'));
   error('');
-  $('trusted').checked=false;
+  approvedImage=null;
+  $('trusted').checked=$('trustedCode').checked=$('allowInstall').checked=false;
+  if (choice) {
+    const current=verified;
+    sending=true; controls();
+    try {
+      const result=await api('plan',{mariaTag:choice.tag});
+      if (current!==verified || choice!==preset()) return;
+      approvedImage=result.estimate;
+      if (approvedImage.name!==choice.name || approvedImage.tag!==choice.tag) throw new Error(tr('Revisa la versión de MariaDB.'));
+      text('installInfo',choice.name+' · '+approvedImage.image+' · '+(approvedImage.local ? tr('Imagen local') :
+        approvedImage.size>0 ? size(approvedImage.size) : tr('Tamaño de descarga desconocido')));
+    } catch(e) { error(e.message); return; }
+    finally { sending=false; controls(); }
+  }
+  text('confirmText',tr('Se recuperará el contenido de ') + ($('which').value || tr('todos los proyectos')) + tr(' en'));
+  text('confirmPath',$('target').value);
   show('sqlReview',sql);
+  show('installReview',!!choice);
+  show('connectionWarning',!!changed);
+  show('linkReview',$('linkSites').checked);
+  text('linkList',chosenSites().join(', '));
   text('sqlList',Array.from(new Set(destinations)).join('\n'));
   text('effects',sql ? 'Se crearán e importarán estas bases en Lerd.' : 'Se extraerán los archivos sin ejecutar SQL.');
   controls();
@@ -250,15 +294,16 @@ $('beginRestore').onclick=()=>{
 };
 $('cancel').onclick=()=>$('confirm').close();
 $('apply').onclick=()=>{
-  if ($('sql').checked && !$('trusted').checked) return;
+  if (busy() || !accepted()) return;
   $('confirm').close();
   if (!verified || verified.file !== $('file').value.trim()) return error(tr('Verifica el archivo seleccionado.'));
   run({action:'restore',confirmed:true,site:$('which').value,file:verified.file,to:$('target').value,
     sql:$('sql').checked,trusted:$('trusted').checked,confirmedSql:$('sql').checked?selectedSql():[],
-    service:$('sql').checked?$('service').value:'',
+    service:$('sql').checked?(preset()?.name || $('service').value):'',
+    installMaria:preset()?approvedImage:null, allowInstall:$('allowInstall').checked,
+    linkSites:$('linkSites').checked, trustedCode:$('trustedCode').checked, approvedSites:chosenSites(),
     password:$('unlock').value});
 };
-
 function button(label, fn) {
   const btn = el('button',label); btn.type='button'; btn.onclick=fn; return btn;
 }

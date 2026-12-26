@@ -70,7 +70,7 @@ def isolate_token():
     _worker_token = os.environ.pop("LERD_API_TOKEN", None)
 
 
-def request(route, *, body=None, content_type="application/json", length=None, optional_tuning=False, head=False):
+def request(route, *, body=None, content_type="application/json", length=None, optional_tuning=False, head=False, installing=None):
     url = os.environ.get("LERD_API_URL", "").rstrip("/")
     match = re.fullmatch(r"http://(127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})", url)
     token = _worker_token or os.environ.get("LERD_API_TOKEN")
@@ -93,6 +93,20 @@ def request(route, *, body=None, content_type="application/json", length=None, o
         if optional_tuning and response.status in (400, 404):
             return None  # Lerd uses 400 for services without tuning support.
         check(response.status == 200, f"Lerd API error ({response.status})")
+        if installing:
+            check(response.getheader("Content-Type", "").split(";")[0] == "application/x-ndjson",
+                  "Respuesta de instalación no válida.")
+            done = False
+            while line := response.readline(65537):
+                check(len(line) <= 65536 and not done, "Respuesta de instalación incompleta.")
+                event = json.loads(line)
+                check(event.get("phase") not in ("error", "reprovisioning_failed") and not event.get("error"),
+                      "Error de instalación.")
+                if event.get("phase") == "done":
+                    check(event.get("name") == installing, "Nombre de servicio inesperado.")
+                    done = True
+            check(done, "Instalación sin confirmar.")
+            return True
         return json.load(response)
     finally:
         connection.close()

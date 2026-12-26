@@ -21,6 +21,7 @@ import uuid
 
 import snapshots
 import sql_restore
+import lerd_host
 from boundaries import (DATA, COPIES, RESTORES, check, ident, dbname, private,
                         confined, prepare, request, child_env)
 
@@ -316,19 +317,25 @@ def read_copy(args):
                 print("Imágenes y cuentas sin instalar. Conserva la copia cifrada.")
             print("Verificado:", name, "· SQL:", len(plan["sql"]), "· extra:", plan["extra"] or "-")
         if stage:
-            jobs = import_jobs(plans, stage, args)
             restore_links(links, plans, stage)
             with (stage / META / "links.json").open("x") as f:
                 json.dump(
                     {k: v for k, v in links.items() if selected_path(k, plans)}, f, indent=2)
             for directory, mode in reversed(directories):
                 directory.chmod(mode)
+            linking = getattr(args, "link_sites", False)
+            if linking:
+                lerd_host.check_links(target, plans, args)
+            jobs = import_jobs(plans, stage, args)
             check(not os.path.lexists(target), "El destino apareció durante la restauración.")
             stage.rename(target)
+            args.published = True
             print("Archivos restaurados:", target, flush=True)
             print("Configuración y datos:", target / META, flush=True)
             if jobs:
                 sql_restore.restore([(svc, db, target / path.relative_to(stage)) for svc, db, path in jobs])
+            if linking:
+                args.linked = lerd_host.link(target, plans)
     return plans
 
 

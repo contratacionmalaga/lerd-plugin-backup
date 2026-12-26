@@ -1,10 +1,19 @@
-# Backup para Lerd · 1.8.0-dev.2 · Candidato al catálogo
+# Backup para Lerd · Integración 1.8.0
 
-Crea copias cifradas de todos los proyectos o de uno y recupera solo los que necesites. La edición del catálogo guarda los archivos dentro de la carpeta de datos que Lerd asigna al plugin. La versión de traslado completo y esta edición comparten el nombre `backup`. Si cambias de edición, termina primero las tareas, desactiva la programación y conserva tus copias y ajustes.
+## Restauración asistida desde el panel
+
+1. Verifica la copia. Selecciona los proyectos y una carpeta nueva en `restores`.
+2. Activa la restauración SQL si quieres importar los volcados. Para una selección exclusiva de MariaDB, el desplegable ofrece también versiones disponibles de la definición oficial que todavía no estén instaladas. Si falta esa definición, consúltala en Servicios. El panel solo propone de forma automática una versión nueva si coincide exactamente con el nombre de origen.
+3. Al revisar la instalación, Lerd puede consultar Docker Hub para mostrar la imagen y el tamaño aproximado. Autoriza por separado la instalación y la ejecución del SQL. Lerd podría preparar bases de otros sitios ya vinculados. Se vuelve a comprobar que las bases de destino estén libres antes de importar. Si falla la operación, revisa Servicios antes de repetirla. Puede quedar un servicio instalado o alguna base nueva incompleta.
+4. Si cambia el nombre del servicio, recupera los archivos e importa las bases sin vincular. Comprueba en Lerd las conexiones, los usuarios y los permisos antes de usar el proyecto.
+5. Con **Vincular proyectos en Lerd al finalizar**, el asistente de Lerd puede ejecutar comandos del proyecto, descargar dependencias, construir imágenes a partir de sus archivos e iniciar servicios. Confirma únicamente código de confianza. La carpeta de recuperación se convierte en la ubicación permanente del proyecto. Conserva los datos del plugin mientras esté vinculado.
+6. Si una vinculación falla, se conservan los archivos, las bases importadas y los proyectos ya vinculados. Revisa Sitios antes de reintentar. No vuelvas a importar una base que ya existe.
+
+La versión de integración conserva el identificador de desarrollo anterior y todavía no es una entrega estable.
 
 ## Preparación
 
-Necesitas Lerd 2.0 o posterior con su API local activa, Python 3.11 o posterior y GnuPG. Para copias incrementales instala también Restic 0.17 o posterior. En Windows, instala las herramientas en la distribución WSL de Lerd.
+Necesitas Lerd 2.0.2 o posterior con su API local activa, Python 3.11 o posterior y GnuPG. Para copias incrementales instala también Restic 0.17 o posterior. En Windows, instala las herramientas en la distribución WSL de Lerd.
 
 La versión 1.5.0 se aceptó en el catálogo en la [PR #47](https://github.com/lerd-env/plugins/pull/47). Usa un perfil aislado con bases desechables para probar la carpeta que contiene `plugin.yaml`. Conserva la instalación actual y sus ajustes.
 
@@ -23,15 +32,15 @@ La versión 1.5.0 se aceptó en el catálogo en la [PR #47](https://github.com/l
 - Pulsa **Abrir carpeta** y usa el explorador para copiar el archivo cifrado a la unidad externa. Si prefieres llevar todo el historial, copia los marcadores y la carpeta `lerd-restic` completa. Para abrir las copias del otro equipo, usa **Abrir carpeta de copias**. Si Lerd no puede abrir el explorador, el panel te mostrará la ruta.
 - Instala el plugin en el otro ordenador. Abre **Backup** y usa el explorador del sistema para colocar los archivos en la carpeta `copies` indicada en el panel.
 - Pulsa **Verificar y restaurar**, selecciona el archivo y verifica la copia. Elige los proyectos y una carpeta nueva dentro de `restores`. Si quieres importar las bases, activa **Restaurar las bases SQL automáticamente**. Selecciona los servicios originales u otro compatible. Pulsa **Revisar restauración**, revisa cada destino y confirma que confías en el SQL.
-- Los archivos recuperados quedan descifrados. Revisa los proyectos antes de moverlos a tu zona de trabajo y vincularlos en Lerd. Si no has elegido la importación automática, puedes importar los volcados de confianza desde `.lerd-backup/<proyecto>/sql/` usando Lerd. Los archivos SQLite ya están en el proyecto. Revisa los enlaces omitidos en `.lerd-backup/links.json`. Los datos externos de copias antiguas se extraen sin activar volúmenes.
+- Los archivos recuperados quedan descifrados. Si omitiste la vinculación automática, revisa los proyectos antes de moverlos y vincularlos en Lerd. Si no has elegido la importación automática, puedes importar los volcados de confianza desde `.lerd-backup/<proyecto>/sql/` usando Lerd. Los archivos SQLite ya están en el proyecto. Revisa los enlaces omitidos en `.lerd-backup/links.json`. Los datos externos de copias antiguas se extraen sin activar volúmenes.
 
 ## Abrir copias de la 1.7.0
 
-El lector admite los formatos 1 a 4. Recupera código, configuración, SQLite y volcados SQL. Comprueba los resúmenes SHA-256 de las imágenes y el número de cuentas sin extraer ni activar esos componentes. Conserva el archivo cifrado. Para importar SQL, prepara previamente un servicio compatible. Las imágenes, los usuarios, los permisos, la activación de volúmenes y la vinculación automática requieren el paquete de traslado completo.
+El lector admite los formatos 1 a 4. Recupera código, configuración, SQLite y volcados SQL. Comprueba los resúmenes SHA-256 de las imágenes y el número de cuentas sin extraer ni activar esos componentes. Conserva el archivo cifrado. Para importar SQL, prepara previamente un servicio compatible. Este flujo no instala imágenes archivadas, usuarios, permisos ni volúmenes físicos externos.
 
 ## Restauración automática de bases
 
-La opción aparece cuando la copia contiene SQL y Lerd ofrece algún motor SQL activo que permite listar, crear e importar bases. Un servicio personalizado puede necesitar la definición oficial de su familia en Lerd. Si solo aparece en Servicios, se pueden recuperar los archivos y los volcados sin ejecutar SQL.
+La opción aparece si hay SQL y un servicio compatible o una versión de MariaDB que Lerd pueda instalar. Un servicio personalizado puede necesitar la definición oficial de su familia en Lerd. Si solo aparece en Servicios, se pueden recuperar los archivos y los volcados sin ejecutar SQL.
 
 La restauración comprueba toda la selección antes de crear bases. Si un nombre está ocupado, se detiene. Si falla una importación, conserva los archivos y avisa de que pueden quedar bases nuevas incompletas. Revisa el resultado en Lerd antes de reintentar. Los volcados pueden ejecutar instrucciones con privilegios del motor. Importa únicamente copias de confianza.
 

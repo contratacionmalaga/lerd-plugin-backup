@@ -2,6 +2,7 @@
 """API local del panel de copias de Lerd. Un solo trabajo gráfico por usuario."""
 import contextlib
 import fcntl
+import http.client
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ from types import SimpleNamespace
 
 import backup as b
 import lerd_api
+import lerd_host
 import boundaries
 import sql_restore
 
@@ -101,6 +103,8 @@ def arguments(data):
     password = data.get("password")
     check(isinstance(password, str) and 12 <= len(password) <= 1024 and len(password.encode()) <= 1024
           and not any(c in password for c in "\x00\r\n"), "Introduce una contraseña de 12 caracteres como mínimo.")
+    check(action == "restore" or not (data.get("linkSites") or data.get("installMaria")),
+          "La vinculación y la instalación solo están disponibles al restaurar.")
     args = SimpleNamespace(action=action, site=site, passphrase=password, key_file=None)
     if action == "create":
         check(not site or site in registered(), "El proyecto ya no está vinculado.")
@@ -121,6 +125,16 @@ def arguments(data):
             args.import_db = data.get("sql") is True
             args.service = b.ident(data["service"]) if data.get("service") else None
             check(args.import_db or not args.service, "Selecciona la importación SQL.")
+            args.install_maria = data.get("installMaria")
+            if args.install_maria is not None:
+                check(args.import_db and args.service and data.get("allowInstall") is True
+                      and isinstance(args.install_maria, dict) and isinstance(args.install_maria.get("tag"), str),
+                      "Confirma la instalación de MariaDB.")
+            args.link_sites = data.get("linkSites") is True
+            if args.link_sites:
+                args.approved_sites = data.get("approvedSites")
+                check(data.get("trustedCode") is True and isinstance(args.approved_sites, list)
+                      and args.approved_sites, "Confirma los proyectos y la ejecución de su código.")
             if args.import_db:
                 args.confirmed_sql = data.get("confirmedSql")
                 check(data.get("trusted") is True and isinstance(args.confirmed_sql, list)
@@ -165,7 +179,7 @@ class Progress:
         self.line += text
         if "\n" in self.line:
             msg, self.line = self.line.split("\n", 1)
-            if msg.startswith(("Guardando ", "Exportando ", "Importando en ", "Archivos restaurados:",
+            if msg.startswith(("Vinculando ", "Instalando ", "Guardando ", "Exportando ", "Importando en ", "Archivos restaurados:",
                                "Verificado:", "Datos instalados:")):
                 self.job.update(message=msg[:300])
                 if msg.startswith("Archivos restaurados:"):
@@ -180,6 +194,7 @@ class Progress:
 def worker():
     boundaries.isolate_token()
     job = json.loads(STATE.read_text())
+    args = None
     try:
         args = arguments(json.load(sys.stdin))
         with contextlib.redirect_stdout(Progress(job)):
@@ -200,12 +215,17 @@ def worker():
                 save(job)
                 plans = b.read_copy(args)
                 if args.action == "restore":
-                    job.update(path=str(args.to), imported=args.import_db)
+                    job.update(path=str(args.to), imported=args.import_db, linked=getattr(args, "linked", []))
                 elif any(plan["sql"] for plan in plans.values()):
                     try:
                         job["targets"] = sorted(sql_restore.available())
                     except (OSError, ValueError, KeyError):
                         job["targets"] = []
+                    if any(db["service"].split("-")[0] == "mariadb" for p in plans.values() for db in p["sql"]):
+                        try:
+                            job["maria"] = lerd_host.maria_versions()
+                        except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+                            job["maria"] = []
             job.update(projects=summary(plans))
         job.update(state="done", message={"create": "Copia cifrada creada", "verify": "Copia verificada",
                                          "portable": "Copia portátil verificada",
@@ -216,6 +236,8 @@ def worker():
                               else "Archivos restaurados. Volúmenes sin activar.")
     except Exception as exc:
         job.update(state="error", message=explain(exc))
+        if job.get("action") == "restore" and getattr(args, "published", False):
+            job["path"] = str(args.to)
     job.update(finished=int(time.time()))
     save(job)
 
@@ -347,6 +369,9 @@ def api(op, data):
             return reveal(data["reveal"])
         return browse(data)
     if op == "plan":
+        if "mariaTag" in data:
+            check(os.environ.get("LERD_METHOD") == "POST", "Se requiere POST.")
+            return dict(estimate=lerd_host.quote(data["mariaTag"]))
         with open(os.devnull, "w") as devnull, contextlib.redirect_stdout(devnull):
             plans = b.inventory(data.get("site") or None, data.get("testing") is True)
         pending = [db for p in plans.values() for db in p["unlisted"]]

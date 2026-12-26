@@ -95,7 +95,13 @@ def inventory(selected=None, testing=False):
         check(root.is_absolute() and not root.is_symlink(), "Invalid site path")
         root = root.resolve(strict=True)
         check(root.is_dir() and root not in (Path("/"), Path.home()) and
-              not DATA.is_relative_to(root) and not root.is_relative_to(DATA), "Invalid site path")
+              not DATA.is_relative_to(root), "Invalid site path")
+        if root.is_relative_to(DATA):
+            # A linked restore remains a registered project. Never back up private state as a site.
+            check(root.is_relative_to(RESTORES) and len(root.relative_to(RESTORES).parts) >= 2
+                  and root.name == name and ".lerd-backup" not in root.relative_to(RESTORES).parts
+                  and confined(root.parent / ".lerd-backup" / name / "site.json", RESTORES).is_file(),
+                  "Invalid restored site path")
         check(name not in ("manifest.json", "links.json") and name not in plans, "Reserved site name")
         site["path"] = str(root)
         sql, missing, unlisted = [], [], []
@@ -235,6 +241,13 @@ def import_jobs(plans, stage, args):
         check(args.confirmed_sql == sql_selection(plans), "Verifica de nuevo las bases seleccionadas.")
     entries = [(item["service"], item.get("engine"), item["database"], stage / dump_path(name, item))
                for name, plan in plans.items() for item in plan["sql"]]
+    approval = getattr(args, "install_maria", None)
+    if approval:
+        import lerd_host
+        check(all(source.split("-")[0] == "mariadb" and engine in (None, "mariadb", "mysql")
+                  for source, engine, _, _ in entries), "Selecciona solo bases de MariaDB.")
+        sql_restore.preflight(entries, args.service, planned=True)
+        lerd_host.install(approval, args.service)
     return sql_restore.preflight(entries, args.service)
 
 

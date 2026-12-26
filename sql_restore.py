@@ -50,8 +50,8 @@ def upload(service, database, path):
                        length=len(prefix) + size + len(suffix))
 
 
-def preflight(entries, override):
-    targets = available()
+def preflight(entries, override, *, planned=False):
+    targets = {override: ("mysql", set())} if planned else available()
     jobs = {}
     for source, engine, database, path in entries:
         source, database = ident(source), dbname(database)

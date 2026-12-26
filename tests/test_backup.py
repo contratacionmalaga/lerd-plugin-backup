@@ -19,6 +19,7 @@ os.environ["LERD_PLUGIN_DATA"] = str(Path(tempfile.gettempdir()).resolve() / "ba
 import backup
 import boundaries
 import lerd_api
+import lerd_host
 import dashboard
 
 
@@ -49,7 +50,7 @@ assert Path(sys.argv[7]).is_relative_to(Path(os.environ["LERD_PLUGIN_DATA"]))
 Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
 """)
         self.binary.chmod(0o700)
-        self.settings = {}
+        self.settings = {"/api/services/presets": []}
         self.posts = []
         self.replies = {}
         case = self
@@ -62,6 +63,19 @@ Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
                 assert self.headers["X-Lerd-Plugin-Token"] == token
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 case.posts.append((self.path, self.headers["Content-Type"], body))
+                if self.path == "/api/services/presets/mariadb?version=11":
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/x-ndjson")
+                    self.end_headers()
+                    for event in case.install_events:
+                        if event.get("name") == "mariadb-11":
+                            case.engines.append(case.installed_engine)
+                        self.wfile.write(json.dumps(event).encode()+b"\n")
+                    return
+                if self.path == "/api/runs" and self.path not in case.replies:
+                    link = json.loads(body)
+                    case.sites.append(dict(name="sample", path=link["dir"]))
+                    case.replies[self.path] = dict(run=dict(link, id="one", status="done"))
                 if self.path == "/api/open-folder":
                     self.send_response(204)
                     self.end_headers()
@@ -111,6 +125,7 @@ Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
             db.close()
             self.sites.append(dict(name=name, path=str(site)))
         for module, values in [
+            (lerd_host, dict(RESTORES=self.output)),
             (lerd_api, dict(DATA=self.data, COPIES=self.copies, RESTORES=self.output)),
             (boundaries, dict(DATA=self.data, COPIES=self.copies, RESTORES=self.output)),
             (backup, dict(DATA=self.data, COPIES=self.copies, RESTORES=self.output)),
@@ -505,6 +520,121 @@ Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
         self.assertNotIn(b"PRIVATE SQL", result.stderr)
         self.assertEqual([p[0] for p in self.posts], [create, create, upload])
         self.assertTrue((self.output / "partial/.lerd-backup/sample/sql/mariadb-11/logs.sql").is_file())
+
+    def install_fixture(self):
+        import lerd_host
+        file = self.sql_fixture()
+        self.sites.clear()
+        self.installed_engine = self.engines.pop(0)
+        self.settings["/api/services/presets"] = [
+            dict(name="mariadb", installed_tags=["10.11"], versions=[
+                dict(tag="11", image="docker.io/library/mariadb:11"),
+                dict(tag="10.11", image="docker.io/library/mariadb:10.11"),
+                dict(tag="12", image="unknown:12"),
+                dict(tag="latest", image="docker.io/library/mariadb:latest")])]
+        self.settings["/api/image-estimate?preset=mariadb&version=11"] = dict(
+            image="docker.io/library/mariadb:11", bytes=12345, local=False)
+        self.assertEqual(len(lerd_host.maria_versions()), 1)
+        self.install_events = [dict(phase="waiting_ready"), dict(phase="done", name="mariadb-11")]
+        return dict(file=str(file), action="restore", sql=True, site="sample", confirmed=True, trusted=True,
+                    password=self.key.read_text(), to="test", service="mariadb-11", allowInstall=True,
+                    installMaria=lerd_host.quote("11"), linkSites=True, trustedCode=True, approvedSites=["sample"],
+                    confirmedSql=["mariadb-11/logs", "mariadb-11/sales"])
+
+    def test_install_import_link_and_back_up_again(self):
+        data = self.install_fixture()
+        args = dashboard.arguments(data)
+        backup.read_copy(args)
+        self.assertEqual(args.linked, ["sample"])
+        self.assertEqual([x[0] for x in self.posts], ["/api/services/presets/mariadb?version=11"] +
+                         ["/api/databases/mariadb-11/" + x for x in ("create", "import")] * 2 + ["/api/runs"])
+        self.assertEqual(json.loads(self.posts[-1][2]),
+                         dict(kind="link", dir=str(self.output / "test/sample")))
+        self.assertEqual(list(lerd_api.inventory()), ["sample"])
+        self.cli("project", "sample")
+        self.cli("verify", next(self.copies.glob("sample-*.gpg")))
+
+    def test_missing_approval_and_registry_collisions(self):
+        data = self.install_fixture()
+        for key in ("allowInstall", "trustedCode", "trusted", "confirmed", "approvedSites"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                dashboard.arguments({**data, key: False})
+        self.sites.append(dict(name="SAMPLE", path=str(self.root / "other")))
+        with self.assertRaisesRegex(ValueError, "ocupado"):
+            backup.read_copy(dashboard.arguments(data))
+        self.sites.clear()
+        self.services.append(dict(name="mariadb-11", status="inactive"))
+        with self.assertRaisesRegex(ValueError, "no está disponible"):
+            backup.read_copy(dashboard.arguments(data))
+        self.assertEqual(self.posts, [])
+
+    def test_refuse_changed_image_or_site_selection(self):
+        data = self.install_fixture()
+        for extra in [dict(approvedSites=["other"]), dict(installMaria={**data["installMaria"], "size":1}),
+                      dict(service="mariadb-12"), dict(confirmedSql=["mariadb-11/sales"])]:
+            with self.subTest(keys=list(extra)), self.assertRaises(ValueError):
+                backup.read_copy(dashboard.arguments({**data, **extra}))
+        self.assertEqual(self.posts, [])
+
+    def test_incomplete_preset_stream_never_imports(self):
+        data = self.install_fixture()
+        for events in [[], [dict(phase="done",name="other")], [dict(phase="error",error="private")],
+                       [dict(phase="installing_config")]]:
+            self.install_events = events
+            with self.assertRaisesRegex(ValueError, "No se confirmó"):
+                backup.read_copy(dashboard.arguments(data))
+        self.assertEqual([p[0] for p in self.posts], ["/api/services/presets/mariadb?version=11"] * 4)
+
+    def test_link_must_finish_and_register(self):
+        import lerd_host
+        from urllib.parse import urlencode
+        root = self.output / "site"
+        site = root / "sample"
+        site.mkdir(parents=True)
+        run = dict(kind="link",id="task",dir=str(site),status="running")
+        self.replies["/api/runs"] = dict(run=run)
+        path = "/api/runs?" + urlencode(dict(dir=str(site)))
+        with patch("lerd_host.time.sleep"):
+            for status in ("failed", "done"):
+                self.settings[path] = dict(runs=[dict(run,status=status)])
+                with self.assertRaisesRegex(ValueError, "vinculación"):
+                    lerd_host.link(root, {"sample": {}})
+            self.sites.append(dict(name="sample", path=str(site)))
+            self.assertEqual(lerd_host.link(root, {"sample": {}}), ["sample"])
+
+    def test_private_paths_not_accepted_as_linked_restores(self):
+        for root in [self.data, self.data / "keys", self.output / "test/sample",
+                     self.output / "test/.lerd-backup/sample"]:
+            root.mkdir(parents=True, exist_ok=True)
+            self.sites[:] = [dict(name="sample", path=str(root))]
+            with self.assertRaises(ValueError):
+                lerd_api.inventory()
+
+    def test_occupied_database_after_install_stops_before_link(self):
+        data = self.install_fixture()
+        self.installed_engine["databases"] = [dict(name="sales")]
+        with self.assertRaisesRegex(ValueError, "ya existe"):
+            backup.read_copy(dashboard.arguments(data))
+        self.assertEqual(len(self.posts), 1)
+        self.assertFalse((self.output / "test").exists())
+
+    def test_link_failure_keeps_files_and_imported_databases(self):
+        data = self.install_fixture()
+        self.replies["/api/runs"] = {"error": "failed"}
+        args = dashboard.arguments(data)
+        with self.assertRaisesRegex(ValueError, "vinculación"):
+            backup.read_copy(args)
+        self.assertTrue(args.published)
+        self.assertTrue((args.to / "sample/local.db").is_file())
+        self.assertEqual(sum(p[0].endswith("/import") for p in self.posts), 2)
+        self.assertEqual(self.posts[-1][0], "/api/runs")
+
+    def test_mapped_service_cannot_link_stale_connections(self):
+        data = self.install_fixture()
+        data.update(service="mariadb-13", installMaria=None)
+        with self.assertRaisesRegex(ValueError, "conexiones"):
+            backup.read_copy(dashboard.arguments(data))
+        self.assertFalse(self.posts)
 
     def test_dashboard_trust_and_selection(self):
         archive = self.sql_fixture()
