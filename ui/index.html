@@ -31,7 +31,7 @@ details summary{cursor:pointer}details p{margin:7px 0}
 </style></head>
 <body>
 <main>
-<header class="top"><div class="group"><h2>Proyectos de Lerd</h2><p class="lerd-muted">Código, configuración y bases de datos de tus proyectos.</p></div><div class="line"><select id="language" aria-label="Idioma"><option value="es">Español</option><option value="en">English</option></select>
+<header class="top"><div class="group"><h2>Proyectos de Lerd</h2><small>Candidato al catálogo · 1.8.0-dev.2</small><p class="lerd-muted">Código, configuración y bases de datos de tus proyectos.</p></div><div class="line"><select id="language" aria-label="Idioma"><option value="es">Español</option><option value="en">English</option></select>
 <button id="refresh" type="button">Actualizar</button></div></header>
 <nav class="lerd-tabs" aria-label="Operación"><button id="tabCreate" aria-selected="true">Crear copia</button><button id="tabRestore" aria-selected="false">Verificar y restaurar</button><button id="tabSettings" aria-selected="false">Almacenamiento y programación</button></nav>
 <section id="job" hidden class="lerd-card section" aria-live="polite">
@@ -39,9 +39,11 @@ details summary{cursor:pointer}details p{margin:7px 0}
 <progress id="progress" aria-label="Operación en curso"></progress>
 <p id="message"></p><p id="resultPath" class="lerd-mono"></p>
 <div class="row"><small class="lerd-muted" id="duration"></small><div class="actions">
+<button type="button" id="download" hidden>Descargar copia</button>
 <button type="button" id="openResult" hidden>Abrir carpeta</button>
 <button type="button" id="useCopy" hidden>Abrir copia</button></div></div>
 <p class="lerd-muted" id="transferHelp" hidden>Copia el archivo .gpg a tu unidad externa desde el explorador. Guarda la contraseña por separado.</p>
+<p class="lerd-muted" id="inactive" hidden>La copia contiene imágenes o cuentas que no se instalan. Conserva el archivo cifrado para el traslado completo.</p>
 <div id="volumes" hidden class="group">
 <strong>Volúmenes extraídos sin activar</strong>
 <p class="lerd-mono" id="volumePaths"></p>

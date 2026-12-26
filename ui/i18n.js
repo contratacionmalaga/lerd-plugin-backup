@@ -1,5 +1,9 @@
 'use strict';
 const english = {
+  'Candidato al catálogo · 1.8.0-dev.2':'Catalog candidate · 1.8.0-dev.2',
+  'Descargar copia':'Download backup',
+  'La copia contiene imágenes o cuentas que no se instalan. Conserva el archivo cifrado para el traslado completo.':'Images or accounts in this backup remain uninstalled. Keep the encrypted archive for a full transfer.',
+  'Descarga no disponible. Abre la carpeta para copiar el archivo.':'Download unavailable. Open the folder to copy the file.',
   'Archivos y bases restaurados. Volúmenes sin activar.':'Files and databases restored. Volumes remain inactive.',
   'Archivos restaurados. Volúmenes sin activar.':'Files restored. Volumes remain inactive.',
   'Abrir carpeta':'Open folder',

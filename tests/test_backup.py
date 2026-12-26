@@ -18,6 +18,7 @@ import threading
 os.environ["LERD_PLUGIN_DATA"] = str(Path(tempfile.gettempdir()).resolve() / "backup-test-placeholder")
 import backup
 import boundaries
+import lerd_api
 import dashboard
 
 
@@ -110,6 +111,7 @@ Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
             db.close()
             self.sites.append(dict(name=name, path=str(site)))
         for module, values in [
+            (lerd_api, dict(DATA=self.data, COPIES=self.copies, RESTORES=self.output)),
             (boundaries, dict(DATA=self.data, COPIES=self.copies, RESTORES=self.output)),
             (backup, dict(DATA=self.data, COPIES=self.copies, RESTORES=self.output)),
             (dashboard, dict(DATA=self.data, DEFAULT=self.copies, PREFS=self.data / "prefs.json",
@@ -127,6 +129,78 @@ Path(sys.argv[7]).write_text("-- " + sys.argv[3] + "/" + sys.argv[5])
                               cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertEqual(proc.returncode == 0, ok, proc.stderr[-500:])
         return proc
+
+    def test_download_is_conditional_and_private(self):
+        self.copies.mkdir()
+        file = self.copies / "demo archive.tar.gz.gpg"
+        file.write_bytes(b"fixture")
+        job = dict(action="create", state="done", path=str(file))
+        with patch("lerd_api.request", return_value=True) as request:
+            self.assertEqual(lerd_api.download_path(job), "copies/demo archive.tar.gz.gpg")
+            request.assert_called_once_with("plugin-files/backup?path=copies%2Fdemo+archive.tar.gz.gpg", head=True)
+            request.reset_mock()
+            link = self.copies / "link.tar.gz.gpg"
+            link.symlink_to(self.key)
+            for path in (link, self.key, self.copies / "bad.lerd-snapshot"):
+                self.assertIsNone(lerd_api.download_path(dict(job, path=str(path))))
+            request.assert_not_called()
+        with patch("lerd_api.request", side_effect=ValueError("not supported")):
+            self.assertIsNone(lerd_api.download_path(job))
+
+    def test_reject_advanced_operations(self):
+        file = self.sql_fixture()
+        for flag in ("images", "accounts", "php", "link", "extras", "adapt", "repair",
+                     "replaceRoot", "write", "probe"):
+            with self.subTest(flag=flag), self.assertRaises(ValueError):
+                dashboard.arguments(dict(action="restore", confirmed=True, to="new",
+                                         password=self.key.read_text(), file=str(file), **{flag: True}))
+        self.assertFalse(self.posts)
+
+    def transfer_fixture(self, version, bad=None):
+        import hashlib
+        archive = self.copies / f"full-{version}.tar.gz.gpg"
+        self.copies.mkdir(exist_ok=True)
+        image = b"sample transfer"
+        meta = dict(id="1"*64, sha256=hashlib.sha256(image).hexdigest())
+        transfer = {"mariadb": dict(accounts=1, image=meta)}
+        plan = dict(site=dict(name="sample"), extra=None, transfer=transfer,
+                    sql=[dict(service="mariadb", database="reports", engine="mariadb")])
+        if version == 4:
+            plan["phpBundle"] = dict(meta, id="2"*64)
+        with archive.open("wb") as file, backup.cipher(self.key.read_bytes(), output=file) as stream:
+            with tarfile.open(fileobj=stream, mode="w|gz") as tar:
+                backup.add_bytes(tar, "manifest.json", dict(format=version, projects={"sample":plan}))
+                prefix = ".lerd-backup/.transfer/"
+                if bad != "missing":
+                    backup.add_bytes(tar, prefix + "sample/mariadb.json", [] if bad == "count" else [{"private":"fixture"}])
+                for i in range(1, version-1):
+                    info = tarfile.TarInfo(prefix + str(i)*64 + ".tar")
+                    info.size = len(image)
+                    tar.addfile(info, io.BytesIO(image[::-1] if bad == "digest" else image))
+                tar.add(self.root / "sample", "sample", recursive=False)
+                backup.add_bytes(tar, "sample/test.json", {"ok": True})
+                backup.add_bytes(tar, ".lerd-backup/sample/site.json", {})
+                backup.add_bytes(tar, ".lerd-backup/sample/sql/mariadb/reports.sql", {})
+                backup.add_bytes(tar, "links.json", {})
+        return archive
+
+    def test_full_transfer_read_only(self):
+        for version in (3, 4):
+            file = self.transfer_fixture(version)
+            self.cli("verify", file)
+            self.cli("restore", file, "--to", str(version))
+            dest = self.output / str(version)
+            self.assertTrue((dest/"sample/test.json").exists())
+            self.assertTrue((dest/".lerd-backup/sample/sql/mariadb/reports.sql").exists())
+            self.assertFalse((dest/".lerd-backup/.transfer").exists())
+        self.assertFalse(self.posts)
+
+    def test_damaged_transfer_cancelled(self):
+        for bad in ("digest", "missing", "count"):
+            archive = self.transfer_fixture(4, bad)
+            self.cli("restore", archive, "--to", bad, ok=False)
+            self.assertFalse((self.output / bad).exists())
+        self.assertFalse(self.posts)
 
     def test_roundtrip(self):
         self.cli("all", "--out", self.copies)

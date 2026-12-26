@@ -61,10 +61,19 @@ def child_env():
             if k != "LERD_API_TOKEN" and not k.startswith(("RESTIC_", "GPG_", "GNUPG"))}
 
 
-def request(route, *, body=None, content_type="application/json", length=None, optional_tuning=False):
+_worker_token = None
+
+
+def isolate_token():
+    """Only our local HTTP client needs this token once the worker has started."""
+    global _worker_token
+    _worker_token = os.environ.pop("LERD_API_TOKEN", None)
+
+
+def request(route, *, body=None, content_type="application/json", length=None, optional_tuning=False, head=False):
     url = os.environ.get("LERD_API_URL", "").rstrip("/")
     match = re.fullmatch(r"http://(127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})", url)
-    token = os.environ.get("LERD_API_TOKEN")
+    token = _worker_token or os.environ.get("LERD_API_TOKEN")
     check(match and token, "Lerd local API required")
     host = "::1" if match[1] == "[::1]" else "127.0.0.1"
     headers = {"X-Lerd-Plugin-Token": token}
@@ -72,10 +81,13 @@ def request(route, *, body=None, content_type="application/json", length=None, o
         headers["Content-Type"] = content_type
         if length is not None:
             headers["Content-Length"] = str(length)
-    connection = http.client.HTTPConnection(host, int(match[2]), timeout=1800 if body is not None else 120)
+    connection = http.client.HTTPConnection(host, int(match[2]), timeout=4 if head else (86400 if body is not None else 120))
     try:
-        connection.request("GET" if body is None else "POST", "/api/" + route, body=body, headers=headers)
+        connection.request("HEAD" if head else "GET" if body is None else "POST", "/api/" + route, body=body, headers=headers)
         response = connection.getresponse()
+        if head:
+            return response.status == 200 and response.getheader("Content-Type") == "application/octet-stream" and (
+                response.getheader("Content-Disposition") or "").startswith("attachment")
         if route == "open-folder" and body is not None and response.status == 204:
             return None
         if optional_tuning and response.status in (400, 404):

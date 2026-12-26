@@ -121,7 +121,9 @@ function renderJob(next) {
     ' s · ' + (running ? tr('Puedes cambiar de pantalla.') : new Date(job.started*1000).toLocaleString(spanish?'es-ES':'en')));
   show('useCopy',ok && ['create','portable'].includes(job.action));
   show('openResult',ok);
-  show('transferHelp',ok && (job.path || job.file || '').endsWith('.gpg') && job.action!=='restore');
+  show('download',ok && !!job.download);
+  show('inactive',ok && (job.projects || []).some(p=>p.inactive));
+  show('transferHelp',ok && !job.download && (job.path || job.file || '').endsWith('.gpg') && job.action!=='restore');
   const volumes = (job.projects || []).filter(p=>p.extra);
   show('volumes',ok && job.action==='restore' && volumes.length>0);
   text('volumePaths',volumes.map(p=>'.lerd-backup/'+p.name+'/'+p.extra+'/').join(' · '));
@@ -205,6 +207,11 @@ async function reveal(reveal) {
     if (!result.opened) error(tr('Abre esta carpeta manualmente. ')+result.path);
   } catch(e) { error(e.message); }
 }
+$('download').onclick=async()=>{
+  if (!job?.download || busy()) return;
+  try { error(''); await lerd.download(job.download); }
+  catch { error(tr('Descarga no disponible. Abre la carpeta para copiar el archivo.')); }
+};
 $('openCopies').onclick=()=>reveal('copies');
 $('openResult').onclick=()=>reveal('result');
 $('openVolumes').onclick=()=>reveal('volumes');

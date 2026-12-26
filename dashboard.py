@@ -14,6 +14,8 @@ import time
 from types import SimpleNamespace
 
 import backup as b
+import lerd_api
+import boundaries
 import sql_restore
 
 DATA = b.DATA
@@ -85,12 +87,15 @@ def status():
 
 
 def summary(plans):
-    return [dict(name=b.ident(name), databases=[b.dbname(x["database"]) for x in v["sql"]],
+    return [dict(name=b.ident(name), inactive=bool(v.get("transfer") or v.get("phpBundle")), databases=[b.dbname(x["database"]) for x in v["sql"]],
                  sql=b.sql_selection({name: v}), missing=v.get("missing", []), extra=v.get("extra")) for name, v in plans.items()]
 
 
 def arguments(data):
     action = data.get("action")
+    check(not any(data.get(flag) for flag in (
+        "images", "accounts", "php", "link", "extras", "adapt", "replaceRoot", "repair", "probe", "write"
+    )), "Esta edición no activa recursos externos.")
     check(action in ACTIONS, "Operación no válida.")
     site = b.ident(data["site"]) if data.get("site") else None
     password = data.get("password")
@@ -173,6 +178,7 @@ class Progress:
 
 
 def worker():
+    boundaries.isolate_token()
     job = json.loads(STATE.read_text())
     try:
         args = arguments(json.load(sys.stdin))
@@ -323,12 +329,16 @@ def reveal(which):
 
 
 def api(op, data):
+    if op in ("state", "status"):
+        current = status()
+        if current:
+            current["download"] = lerd_api.download_path(current)
     if op == "state":
-        return dict(job=status(), home=str(b.RESTORES), default=preferences()["out"], prefs=preferences(), restic=bool(shutil.which("restic")), cli=str(DEFAULT),
+        return dict(job=current, home=str(b.RESTORES), default=preferences()["out"], prefs=preferences(), restic=bool(shutil.which("restic")), cli=str(DEFAULT),
                     recent=recent(),
                     sites=list(registered()))
     if op == "status":
-        job = status()
+        job = current
         return dict(job=job, recent=recent() if job and job["state"] == "done" else None)
     if op == "browse":
         if "reveal" in data:

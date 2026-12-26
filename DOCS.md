@@ -1,12 +1,12 @@
-# Backup para Lerd · Versión 1.5.0 para el catálogo
+# Backup para Lerd · 1.8.0-dev.2 · Candidato al catálogo
 
-Crea copias cifradas de todos los proyectos o de uno y recupera solo los que necesites. La edición del catálogo guarda los archivos dentro de la carpeta de datos que Lerd asigna al plugin. La versión independiente 1.2.0 y esta edición comparten el nombre `backup`. Si cambias de edición, termina primero las tareas, desactiva la programación y conserva tus copias y ajustes.
+Crea copias cifradas de todos los proyectos o de uno y recupera solo los que necesites. La edición del catálogo guarda los archivos dentro de la carpeta de datos que Lerd asigna al plugin. La versión de traslado completo y esta edición comparten el nombre `backup`. Si cambias de edición, termina primero las tareas, desactiva la programación y conserva tus copias y ajustes.
 
 ## Preparación
 
 Necesitas Lerd 2.0 o posterior con su API local activa, Python 3.11 o posterior y GnuPG. Para copias incrementales instala también Restic 0.17 o posterior. En Windows, instala las herramientas en la distribución WSL de Lerd.
 
-La versión 1.5.0 se ha propuesto para el catálogo en la [PR #47](https://github.com/lerd-env/plugins/pull/47). Usa un perfil aislado con bases desechables para probar la carpeta que contiene `plugin.yaml`. Conserva la instalación actual y sus ajustes.
+La versión 1.5.0 se aceptó en el catálogo en la [PR #47](https://github.com/lerd-env/plugins/pull/47). Usa un perfil aislado con bases desechables para probar la carpeta que contiene `plugin.yaml`. Conserva la instalación actual y sus ajustes.
 
 ## Crear una copia
 
@@ -19,10 +19,15 @@ La versión 1.5.0 se ha propuesto para el catálogo en la [PR #47](https://githu
 
 - Las copias completas ya son portátiles. Para trasladar una instantánea de Restic, abre **Verificar y restaurar**, selecciona el archivo `.lerd-snapshot`, verifícalo y pulsa **Crear copia portátil**. Se incluyen **todos los proyectos de la instantánea**, aunque hayas elegido uno para restaurar.
 - Deja espacio para un archivo completo. El plugin conserva el repositorio y genera un único `portable-*.tar.gz.gpg` con la misma contraseña. Comprueba el resultado antes de publicarlo en `copies/`. Desde la terminal puedes usar `lerd backup:portable nombre.lerd-snapshot`.
+- Si aparece **Descargar copia**, pulsa el botón y elige el destino en el navegador. El botón requiere el [puente de descarga de Lerd](https://github.com/lerd-env/lerd/pull/3168). En Lerd 2.0.2 usa el explorador.
 - Pulsa **Abrir carpeta** y usa el explorador para copiar el archivo cifrado a la unidad externa. Si prefieres llevar todo el historial, copia los marcadores y la carpeta `lerd-restic` completa. Para abrir las copias del otro equipo, usa **Abrir carpeta de copias**. Si Lerd no puede abrir el explorador, el panel te mostrará la ruta.
 - Instala el plugin en el otro ordenador. Abre **Backup** y usa el explorador del sistema para colocar los archivos en la carpeta `copies` indicada en el panel.
 - Pulsa **Verificar y restaurar**, selecciona el archivo y verifica la copia. Elige los proyectos y una carpeta nueva dentro de `restores`. Si quieres importar las bases, activa **Restaurar las bases SQL automáticamente**. Selecciona los servicios originales u otro compatible. Pulsa **Revisar restauración**, revisa cada destino y confirma que confías en el SQL.
 - Los archivos recuperados quedan descifrados. Revisa los proyectos antes de moverlos a tu zona de trabajo y vincularlos en Lerd. Si no has elegido la importación automática, puedes importar los volcados de confianza desde `.lerd-backup/<proyecto>/sql/` usando Lerd. Los archivos SQLite ya están en el proyecto. Revisa los enlaces omitidos en `.lerd-backup/links.json`. Los datos externos de copias antiguas se extraen sin activar volúmenes.
+
+## Abrir copias de la 1.7.0
+
+El lector admite los formatos 1 a 4. Recupera código, configuración, SQLite y volcados SQL. Comprueba los resúmenes SHA-256 de las imágenes y el número de cuentas sin extraer ni activar esos componentes. Conserva el archivo cifrado. Para importar SQL, prepara previamente un servicio compatible. Las imágenes, los usuarios, los permisos, la activación de volúmenes y la vinculación automática requieren el paquete de traslado completo.
 
 ## Restauración automática de bases
 
